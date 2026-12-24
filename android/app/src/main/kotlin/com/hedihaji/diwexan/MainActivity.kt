@@ -17,9 +17,17 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "initialLink" -> { result.success(pendingLink ?: intent?.dataString); pendingLink = null }
                 "openExternal" -> {
-                    val url = call.argument<String>("url")
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    // Defence in depth: same exact allowlist as Dart, checked
+                    // natively so web content can never fire an arbitrary
+                    // intent (file:, intent:, tel:, other apps) via the app.
+                    val uri = call.argument<String>("url")?.let { Uri.parse(it) }
+                    val allowed = uri != null && uri.scheme == "https" &&
+                        uri.userInfo.isNullOrEmpty() &&
+                        (uri.host in setOf("wa.me", "api.whatsapp.com", "t.me", "telegram.me") ||
+                            (uri.host == "github.com" &&
+                                (uri.path ?: "").startsWith("/hedimuhamadhaji-png/Diwexan/releases")))
+                    if (!allowed) { result.success(false) } else try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
                         result.success(true)
                     } catch (e: Exception) { result.success(false) }
                 }

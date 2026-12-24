@@ -17,6 +17,42 @@ const _configUrl =
 const _builtInUrl = String.fromEnvironment('DIWEXAN_URL',
     defaultValue:
         'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew');
+/// Exact-link allowlist (security panel): the app may only ever load this
+/// one published Diwexan page (plus its invite query/fragment). A config
+/// file, QR code or web page can never point the app at another site —
+/// not even another muse.ai page — so a fake login/phishing page cannot
+/// be shown inside the app. Changing the published link needs a new APK.
+const _sitePath =
+    '/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew';
+
+bool isAllowedSiteUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  return uri.scheme == 'https' &&
+      uri.host == 'muse.ai' &&
+      uri.userInfo.isEmpty &&
+      (uri.port == 0 || uri.port == 443) &&
+      (uri.path == _sitePath || uri.path.startsWith('$_sitePath/'));
+}
+
+/// External links that may leave the app (share targets + the official
+/// APK release page). Everything else is blocked, never opened: arbitrary
+/// intent/file/javascript/data links from web content are refused.
+bool isAllowedExternalUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
+    return false;
+  }
+  if (const {'wa.me', 'api.whatsapp.com', 't.me', 'telegram.me'}
+      .contains(uri.host)) {
+    return true;
+  }
+  return uri.host == 'github.com' &&
+      uri.path.startsWith('/hedimuhamadhaji-png/Diwexan/releases');
+}
+
+final _codePattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
 const gold = Color(0xFFD4AF37);
 const teal = Color(0xFF0B3B39);
 const cream = Color(0xFFF7EEDD);
@@ -26,29 +62,37 @@ const cream = Color(0xFFF7EEDD);
 /// of the cached/built-in site URL, so its code/query is never lost.
 /// An https invite link is used exactly as scanned (query + fragment kept).
 String resolveSiteUrl({required String baseUrl, String? deepLink}) {
-  if (deepLink == null || deepLink.isEmpty) return baseUrl;
+  // A tampered cache/config can never move the app off the exact site.
+  final safeBase = isAllowedSiteUrl(baseUrl) ? baseUrl : _builtInUrl;
+  if (deepLink == null || deepLink.isEmpty) return safeBase;
   final uri = Uri.tryParse(deepLink);
-  if (uri == null) return baseUrl;
-  if (uri.scheme == 'https' && uri.host == 'muse.ai') return deepLink;
-  if (uri.scheme != 'diwexan') return baseUrl;
-  final base = Uri.parse(baseUrl);
-  final q = Map<String, String>.from(base.queryParameters)
-    ..addAll(uri.queryParameters);
+  if (uri == null) return safeBase;
+  if (uri.scheme == 'https') {
+    return isAllowedSiteUrl(deepLink) ? deepLink : safeBase;
+  }
+  if (uri.scheme != 'diwexan') return safeBase;
+  final base = Uri.parse(safeBase);
+  // Only invite codes may ride in from a deep link, sanitised; arbitrary
+  // query parameters are dropped.
+  final q = Map<String, String>.from(base.queryParameters);
+  for (final key in const ['code', 'join', 'invite']) {
+    final value = uri.queryParameters[key];
+    if (value != null && _codePattern.hasMatch(value)) q[key] = value;
+  }
   // diwexan://join/XXXX or diwexan://XXXX -> code=XXXX (host 'join' is the
   // action, not a code, and must not pollute the query).
   final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
   if (!q.containsKey('code') && !q.containsKey('join') && !q.containsKey('invite')) {
-    if (segments.isNotEmpty) {
+    if (segments.isNotEmpty && _codePattern.hasMatch(segments.last)) {
       q['code'] = segments.last;
-    } else if (uri.host.isNotEmpty &&
-        !const {'join', 'invite', 'open'}.contains(uri.host)) {
-      q['code'] = uri.host;
     }
   }
   return base
       .replace(
         queryParameters: q.isEmpty ? null : q,
-        fragment: uri.fragment.isEmpty ? null : uri.fragment,
+        fragment: RegExp(r'^invite=[A-Za-z0-9_-]{1,64}$').hasMatch(uri.fragment)
+            ? uri.fragment
+            : null,
       )
       .toString();
 }
@@ -136,7 +180,11 @@ class _SitePageState extends State<SitePage> {
       if (res.statusCode != 200) return '';
       final body = await res.transform(utf8.decoder).join();
       final data = jsonDecode(body);
-      if (data is Map && data['url'] is String) return (data['url'] as String).trim();
+      if (data is Map && data['url'] is String) {
+        final url = (data['url'] as String).trim();
+        // Exact-link allowlist: a compromised config cannot redirect the app.
+        return isAllowedSiteUrl(url) ? url : '';
+      }
       return '';
     } catch (_) {
       return '';
@@ -164,7 +212,7 @@ class _SitePageState extends State<SitePage> {
     var baseUrl = _builtInUrl;
     try {
       final cached = (await _cacheFile.readAsString()).trim();
-      if (cached.startsWith('https://')) baseUrl = cached;
+      if (isAllowedSiteUrl(cached)) baseUrl = cached;
     } catch (_) {}
     // Deep link applied last: the cached URL can never erase the QR code.
     _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
@@ -176,14 +224,16 @@ class _SitePageState extends State<SitePage> {
       ..enableZoom(false)
       ..setNavigationDelegate(NavigationDelegate(
         onNavigationRequest: (req) {
-          final u = Uri.tryParse(req.url);
-          final host = u?.host ?? '';
-          final internal = host == 'muse.ai' || host.endsWith('.muse.ai') ||
-              req.url.startsWith('about:') || req.url.startsWith('data:');
-          if (internal) return NavigationDecision.navigate;
-          // WhatsApp/Telegram/share and any other external link opens in
-          // its own app instead of trapping the user in the WebView.
-          unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
+          // Exact-link allowlist: only the published Diwexan page loads
+          // inside the app. Allowlisted share/release links open in their
+          // own app; every other link (other muse.ai pages, data:,
+          // javascript:, file:, intent:, unknown hosts) is blocked.
+          if (isAllowedSiteUrl(req.url) || req.url == 'about:blank') {
+            return NavigationDecision.navigate;
+          }
+          if (isAllowedExternalUrl(req.url)) {
+            unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
+          }
           return NavigationDecision.prevent;
         },
         onProgress: (p) {

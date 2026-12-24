@@ -32,3 +32,22 @@ sign release builds with it. Changing the signing key later means users
 cannot install updates over the old app.
 
 Build: flutter build apk --debug (or GitHub Actions workflow android.yml)
+
+## Security
+
+- **Exact-link allowlist:** the app only ever loads the one published
+  Diwexan page above (plus invite codes). A QR code, config file or web
+  page cannot point it at another site — not even another muse.ai page —
+  so no fake login page can appear inside the app. External links are
+  limited to WhatsApp/Telegram share and this repo's release page;
+  everything else is blocked in both Dart and native Android code.
+- **Verify the APK:** every release publishes `diwexan-test.apk.sha256`
+  next to the APK. Check it before installing:
+  `sha256sum -c diwexan-test.apk.sha256`. Only download Diwexan from
+  https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest — copies
+  from anywhere else are not ours and could contain anything.
+- **No secrets in this repo:** no API keys, passwords or signing keys are
+  committed (`.gitignore` blocks keystores/`key.properties`/`.env*`); the
+  only token used is GitHub Actions' own short-lived `github.token`.
+- The app asks for one permission only: INTERNET. No cleartext traffic,
+  no Android backup of app data.
