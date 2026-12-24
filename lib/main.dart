@@ -193,32 +193,6 @@ class _SitePageState extends State<SitePage> {
   }
 }
 
-class _Splash extends StatelessWidget {
-  const _Splash({this.showSpinner = false});
-  final bool showSpinner;
-  @override
-  Widget build(BuildContext context) => Container(
-        color: teal,
-        alignment: Alignment.center,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: Image.asset('assets/icon/icon.png', width: 120, height: 120),
-          ),
-          const SizedBox(height: 20),
-          const Text('دیوەخان',
-              style: TextStyle(color: cream, fontSize: 40, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          const Text('شوێنی چا، هاوڕێ و یارییەکانی دیوەخان',
-              style: TextStyle(color: gold, fontSize: 16)),
-          if (showSpinner) ...[
-            const SizedBox(height: 28),
-            const CircularProgressIndicator(color: gold),
-          ],
-        ]),
-      );
-}
-
 class _Fallback extends StatelessWidget {
   const _Fallback({required this.loading, required this.onRetry});
   final bool loading;
