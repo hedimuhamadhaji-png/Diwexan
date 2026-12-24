@@ -3,9 +3,32 @@
 Kurdish tea-house board games by Hedi Haji.
 © 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون
 
-Test version: Dominoes, Backgammon, Okey (Erbil) and Ludo vs computer,
-Golden Tea Cups (stake 50), gifts and table themes, Kurdish/Arabic/English.
-Online/friends multiplayer, real ads and real payments are not connected yet.
+**Status: private test («وەشانی تێست»), not a public launch.**
 
+The Android app is a full-screen shell around the published Diwexan website,
+so the app and the website are exactly the same game. Online multiplayer,
+friends, private rooms by code/QR, block/report and rematch **are connected**
+and work through the website. Real ads and real payments are **not**
+connected: cups, rewarded ads and cup packs are simulated test mode only,
+clearly labelled, and no real money is taken.
+
+Games: Dominoes, Backgammon (2-player), Okey (Kurdistan-city rules) and
+Ludo. Klawên (کڵاوکڵاوێن) is shown as «بەم زوانە دێت» (coming soon).
+Kurdish/Arabic/English, 50-cup stakes, gifts and table themes.
+
+Play: https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew
+APK: https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest
 Package: com.hedihaji.diwexan
+
+Deep links: `diwexan://join?code=XXXX` opens the app at that table;
+invite/QR links to the game site also offer the app when installed.
+
+## Signing — read before publishing
+
+Test APKs are debug-signed. Before any public release, create ONE permanent
+release keystore, back it up safely, store it in GitHub Secrets
+(`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) and
+sign release builds with it. Changing the signing key later means users
+cannot install updates over the old app.
+
 Build: flutter build apk --debug (or GitHub Actions workflow android.yml)

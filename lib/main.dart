@@ -57,6 +57,21 @@ class SitePage extends StatefulWidget {
 }
 
 class _SitePageState extends State<SitePage> {
+  static const _links = MethodChannel('diwexan/links');
+  String? _deepQuery;
+
+  String _applyDeepLink(String? link) {
+    if (link == null || link.isEmpty) return _siteUrl;
+    final uri = Uri.tryParse(link);
+    if (uri == null) return _siteUrl;
+    if (uri.scheme == 'https' && uri.host == 'muse.ai') return link;
+    // diwexan://join?code=XXXX -> site URL carrying the same query
+    final base = Uri.parse(_siteUrl);
+    final q = Map<String, String>.from(base.queryParameters)..addAll(uri.queryParameters);
+    if (uri.host.isNotEmpty && !q.containsKey('join')) q['join'] = uri.host;
+    return base.replace(queryParameters: q.isEmpty ? null : q).toString();
+  }
+
   _Phase _phase = _Phase.loading;
   WebViewController? _controller;
   String _siteUrl = _builtInUrl;
@@ -67,7 +82,19 @@ class _SitePageState extends State<SitePage> {
   void initState() {
     super.initState();
     if (widget.loadSite) {
-      _start();
+      _links.setMethodCallHandler((call) async {
+        if (call.method == 'onLink' && call.arguments is String) {
+          _siteUrl = _applyDeepLink(call.arguments as String);
+          await _start();
+        }
+      });
+      () async {
+        try {
+          final link = await _links.invokeMethod<String>('initialLink');
+          if (link != null && link.isNotEmpty) _deepQuery = link;
+        } catch (_) {}
+        await _start();
+      }();
     } else {
       _phase = _Phase.offline;
     }
@@ -104,6 +131,7 @@ class _SitePageState extends State<SitePage> {
 
   Future<void> _start() async {
     if (_siteUrl.isEmpty) _siteUrl = _builtInUrl;
+    if (_deepQuery != null) { _siteUrl = _applyDeepLink(_deepQuery); _deepQuery = null; }
     try {
       final cached = (await _cacheFile.readAsString()).trim();
       if (cached.startsWith('https://')) _siteUrl = cached;
@@ -117,6 +145,17 @@ class _SitePageState extends State<SitePage> {
       ..setBackgroundColor(teal)
       ..enableZoom(false)
       ..setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (req) {
+          final u = Uri.tryParse(req.url);
+          final host = u?.host ?? '';
+          final internal = host == 'muse.ai' || host.endsWith('.muse.ai') ||
+              req.url.startsWith('about:') || req.url.startsWith('data:');
+          if (internal) return NavigationDecision.navigate;
+          // WhatsApp/Telegram/share and any other external link opens in
+          // its own app instead of trapping the user in the WebView.
+          unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
+          return NavigationDecision.prevent;
+        },
         onProgress: (p) {
           if (!mounted) return;
           setState(() => _progress = p);
@@ -127,7 +166,7 @@ class _SitePageState extends State<SitePage> {
           if (mounted) setState(() { _phase = _Phase.site; _progress = 100; });
         },
         onWebResourceError: (e) {
-          if (e.isForMainFrame == true && !_pageLoaded && mounted) {
+          if (e.isForMainFrame == true && mounted) { _pageLoaded = false;
             setState(() => _phase = _Phase.offline);
           }
         },
