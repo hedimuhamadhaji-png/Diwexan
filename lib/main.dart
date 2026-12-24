@@ -439,7 +439,7 @@ class _BgState extends State<BackgammonPage> {
 
 // ---------- Okey (Erbil, vs AI) ----------
 class OkTile { final int color; final int num; final bool joker; const OkTile(this.color, this.num, {this.joker = false});
-  @override bool operator ==(Object o) => o is OkTile && o.color == color && o.num == num && o.joker == joker;
+  @override bool operator ==(Object other) => other is OkTile && other.color == color && other.num == num && other.joker == joker;
   @override int get hashCode => Object.hash(color, num, joker);
 }
 class OkeyPage extends StatefulWidget { const OkeyPage({super.key}); @override State<OkeyPage> createState() => _OkState(); }
