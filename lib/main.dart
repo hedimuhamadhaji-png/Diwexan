@@ -139,7 +139,6 @@ class _SitePageState extends State<SitePage> {
     if (platform is AndroidWebViewController) {
       unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
       unawaited(platform.setUseWideViewPort(true));
-      unawaited(platform.setOverScrollMode(WebViewOverScrollMode.never));
     }
     setState(() { _controller = controller; _phase = _Phase.site; });
     Timer(const Duration(seconds: 25), () {
