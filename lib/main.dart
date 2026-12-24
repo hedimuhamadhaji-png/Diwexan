@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 /// Diwexan Test — the app IS the website.
 /// Full-screen WebView loading the published Diwexan site exactly as-is.
@@ -13,7 +14,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// there is no connection or the site is not published yet.
 const _configUrl =
     'https://raw.githubusercontent.com/hedimuhamadhaji-png/Diwexan/main/app-config.json';
-const _builtInUrl = String.fromEnvironment('DIWEXAN_URL');
+const _builtInUrl = String.fromEnvironment('DIWEXAN_URL',
+    defaultValue:
+        'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew');
 const gold = Color(0xFFD4AF37);
 const teal = Color(0xFF0B3B39);
 const cream = Color(0xFFF7EEDD);
@@ -58,6 +61,7 @@ class _SitePageState extends State<SitePage> {
   WebViewController? _controller;
   String _siteUrl = _builtInUrl;
   bool _pageLoaded = false;
+  int _progress = 0;
 
   @override
   void initState() {
@@ -87,23 +91,40 @@ class _SitePageState extends State<SitePage> {
     }
   }
 
-  Future<void> _start() async {
-    if (mounted) setState(() => _phase = _Phase.loading);
-    if (_siteUrl.isEmpty) _siteUrl = await _fetchConfigUrl();
-    if (!mounted) return;
-    if (_siteUrl.isEmpty || !Uri.parse(_siteUrl).isAbsolute) {
-      setState(() => _phase = _Phase.offline);
-      return;
+  File get _cacheFile => File('${Directory.systemTemp.path}/diwexan_url.txt');
+
+  Future<void> _refreshConfigInBackground() async {
+    // Never block first paint on GitHub: load baked/cached URL instantly,
+    // refresh config silently for the next launch.
+    final url = await _fetchConfigUrl();
+    if (url.isNotEmpty) {
+      try { await _cacheFile.writeAsString(url); } catch (_) {}
     }
+  }
+
+  Future<void> _start() async {
+    if (_siteUrl.isEmpty) _siteUrl = _builtInUrl;
+    try {
+      final cached = (await _cacheFile.readAsString()).trim();
+      if (cached.startsWith('https://')) _siteUrl = cached;
+    } catch (_) {}
+    unawaited(_refreshConfigInBackground());
+    if (!mounted) return;
     _pageLoaded = false;
+    _progress = 0;
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(teal)
       ..enableZoom(false)
       ..setNavigationDelegate(NavigationDelegate(
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() => _progress = p);
+          if (p >= 55) _pageLoaded = true;
+        },
         onPageFinished: (_) {
           _pageLoaded = true;
-          if (mounted) setState(() => _phase = _Phase.site);
+          if (mounted) setState(() { _phase = _Phase.site; _progress = 100; });
         },
         onWebResourceError: (e) {
           if (e.isForMainFrame == true && !_pageLoaded && mounted) {
@@ -112,11 +133,15 @@ class _SitePageState extends State<SitePage> {
         },
       ))
       ..loadRequest(Uri.parse(_siteUrl));
-    setState(() {
-      _controller = controller;
-      _phase = _Phase.site;
-    });
-    // If the page never finishes (no connection), fall back offline.
+    // Android: hardware-accelerated WebView (manifest), DOM storage on by
+    // default, no tap needed for game sounds.
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
+      unawaited(platform.setUseWideViewPort(true));
+      unawaited(platform.setOverScrollMode(WebViewOverScrollMode.never));
+    }
+    setState(() { _controller = controller; _phase = _Phase.site; });
     Timer(const Duration(seconds: 25), () {
       if (mounted && !_pageLoaded && _phase == _Phase.site) {
         setState(() => _phase = _Phase.offline);
@@ -149,7 +174,14 @@ class _SitePageState extends State<SitePage> {
           child: showSite
               ? Stack(children: [
                   WebViewWidget(controller: _controller!),
-                  if (!_pageLoaded) const _Splash(showSpinner: true),
+                  if (_progress < 100)
+                    Positioned(
+                      top: 0, left: 0, right: 0,
+                      child: LinearProgressIndicator(
+                        value: _progress == 0 ? null : _progress / 100,
+                        minHeight: 3, color: gold, backgroundColor: teal,
+                      ),
+                    ),
                 ])
               : _Fallback(
                   loading: _phase == _Phase.loading,
