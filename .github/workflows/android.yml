@@ -1,0 +1,40 @@
+name: Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decode binary assets
+        run: |
+          find ci-assets -name '*.b64' | while read f; do
+            out="${f#ci-assets/}"; out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diwexan-test-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+      - name: Publish test APK as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-debug.apk diwexan-test.apk
+          gh release create "test-${{ github.run_number }}" diwexan-test.apk --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android."
