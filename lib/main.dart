@@ -74,103 +74,421 @@ class _LobbyState extends State<Lobby> {
     await Wallet.save();
     if (mounted) setState(() {});
   }
+
+  // One-line text that shrinks instead of wrapping/clipping.
+  Widget _oneLine(String text, TextStyle style, {AlignmentGeometry align = AlignmentDirectional.centerStart}) =>
+    Align(alignment: align, child: FittedBox(fit: BoxFit.scaleDown, alignment: align,
+      child: Text(text, maxLines: 1, softWrap: false, style: style)));
+
+  BoxDecoration _gloss(List<Color> colors, {double radius = 24, Color? border}) => BoxDecoration(
+    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: border ?? gold.withValues(alpha: .45), width: 1.2),
+    boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 14, offset: Offset(0, 7))],
+  );
+
+  Widget _shine({double radius = 24}) => Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+    decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius),
+      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.center,
+        colors: [Colors.white.withValues(alpha: .14), Colors.white.withValues(alpha: 0)])))));
+
   @override Widget build(BuildContext context) {
     final games = [
-      ('domino','دۆمینە','الدومينو','Dominoes','🁢',S.t('یەکەم کەس بگاتە ١٠١ خاڵ • بەشداری: ٥٠ پیاڵە','المشاركة: ٥٠ كوبًا','First to 101 • Stake: 50 cups')),
-      ('backgammon','تاوڵە','الطاولة','Backgammon','🎲',S.t('١ بە ١ • بەشداری: ٥٠ پیاڵە','١ ضد ١ • ٥٠ كوبًا','1v1 • Stake: 50 cups')),
-      ('okey','ئۆکەی','أوكي','Okey','🀄',S.t('هەولێر • بەشداری: ٥٠ پیاڵە','أربيل • ٥٠ كوبًا','Erbil rules • Stake: 50 cups')),
-      ('ludo','لودۆ','لودو','Ludo','♟️',S.t('١ بە ١ • بەشداری: ٥٠ پیاڵە','١ ضد ١ • ٥٠ كوبًا','1v1 • Stake: 50 cups')),
+      ('domino','دۆمینە','الدومينو','Dominoes',S.t('یەکەم کەس بگاتە ١٠١ خاڵ دەباتەوە • بەشداری: ٥٠ پیاڵە','أول من يصل إلى ١٠١ • المشاركة: ٥٠ كوبًا','First to 101 wins • Stake: 50 cups'), const Color(0xFF0E5A4C)),
+      ('backgammon','تاوڵە','الطاولة','Backgammon',S.t('١ بە ١ (٢ یاریزان) • بەشداری: ٥٠ پیاڵە','١ ضد ١ • المشاركة: ٥٠ كوبًا','1v1 (2 players) • Stake: 50 cups'), const Color(0xFF6B3A14)),
+      ('okey','ئۆکەی','أوكي','Okey',S.t('یاری ئۆنلاین، لەگەڵ هاوڕێیان، بەرامبەر کۆمپیوتەر','العب عبر الإنترنت، مع الأصدقاء، ضد الكمبيوتر','Online, with friends, vs computer'), const Color(0xFF14335E)),
+      ('ludo','لودۆ','لودو','Ludo',S.t('١ بە ١ • ٤ تاک • بەشداری: ٥٠ پیاڵە','١ ضد ١ • المشاركة: ٥٠ كوبًا','1v1 • 4 players • Stake: 50 cups'), const Color(0xFF5E1F3C)),
     ];
-    return dirWrap(Scaffold(body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
-      Row(children: [
-        ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/icon/icon.png', width: 54, height: 54, fit: BoxFit.cover)),
-        const SizedBox(width: 10),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(S.t('دیوەخان','الديوان','Diwexan'), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: gold)),
-          Text(S.t('شوێنی چا، هاوڕێ و یارییەکانی دیوەخان','مكان الشاي والأصدقاء والألعاب','Tea, friends and Diwexan games'), style: const TextStyle(color: cream, fontSize: 13)),
-        ])),
-        for (final l in ['ku','ar','en'])
-          TextButton(onPressed: () async { S.lang = l; await Wallet.save(); widget.onLang(); setState(() {}); },
-            child: Text(l == 'ku' ? 'کوردی' : l == 'ar' ? 'عربي' : 'EN', style: TextStyle(color: S.lang == l ? gold : Colors.white70, fontWeight: FontWeight.bold))),
-      ]),
-      const SizedBox(height: 12),
-      Container(padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(18), border: Border.all(color: gold.withValues(alpha: .5))),
-        child: Row(children: [
-          const Text('🍵', style: TextStyle(fontSize: 28)), const SizedBox(width: 8),
-          Expanded(child: Text('${S.t('پیاڵەی زێڕین','الأكواب الذهبية','Golden Tea Cups')}: ${Wallet.cups}', style: const TextStyle(color: cream, fontSize: 18, fontWeight: FontWeight.bold))),
-          FilledButton(onPressed: () async { Wallet.cups += 100; await Wallet.save(); setState(() {}); snack(S.t('ڕیکلامی تێست: +١٠٠ پیاڵە (پارەی ڕاستەقینە نییە)','إعلان تجريبي: +١٠٠','Test ad: +100 cups')); },
-            child: Text(S.t('ڕیکلام ببینە','شاهد إعلانًا','Watch ad'))),
-        ])),
-      const SizedBox(height: 16),
-      for (final g in games)
-        Card(color: const Color(0xFF0E4A45),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: gold.withValues(alpha: .35))),
-          child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Text(g.$5, style: const TextStyle(fontSize: 40)), const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(S.t(g.$2, g.$3, g.$4), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: cream)),
-                Text(g.$6, style: const TextStyle(color: Colors.white70)),
-              ])),
-            ]),
-            const SizedBox(height: 12),
-            FilledButton(style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.black),
-              onPressed: () => play(g.$1), child: Text(S.t('بەرامبەر کۆمپیوتەر','ضد الكمبيوتر','Vs Computer'))),
-            Row(children: [
-              Expanded(child: OutlinedButton(onPressed: () => snack(S.t('یاری ئۆنلاین لە وەشانی تێستدا هێشتا نییە','اللعب عبر الإنترنت قريبًا','Online coming soon (test)')),
-                child: Text(S.t('یاری ئۆنلاین','العب عبر الإنترنت','Play Online')))),
-              const SizedBox(width: 8),
-              Expanded(child: OutlinedButton(onPressed: () => snack(S.t('لەگەڵ هاوڕێیان لە وەشانی تێستدا هێشتا نییە','مع الأصدقاء قريبًا','Friends coming soon (test)')),
-                child: Text(S.t('لەگەڵ هاوڕێیان','مع الأصدقاء','With Friends')))),
-            ]),
-          ]))),
-      const SizedBox(height: 8),
-      _themes(), _gifts(),
-      const SizedBox(height: 18),
-      Center(child: Column(children: [
-        Text(S.t('وەشانی تێست','نسخة تجريبية','Test version'), style: const TextStyle(color: gold)),
-        const Text('© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون', style: TextStyle(color: Colors.white60, fontSize: 12)),
+    return dirWrap(Scaffold(body: Container(
+      decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [Color(0xFF0A3D38), Color(0xFF062B29), Color(0xFF041E1C)])),
+      child: SafeArea(child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 22), children: [
+        _hero(),
+        const SizedBox(height: 14),
+        _cupsBar(),
+        const SizedBox(height: 18),
+        for (final g in games) ...[_gameCard(g), const SizedBox(height: 16)],
+        _themes(),
+        const SizedBox(height: 20),
+        _gifts(),
+        const SizedBox(height: 24),
+        Center(child: Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(color: gold.withValues(alpha: .16), borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: gold.withValues(alpha: .55))),
+          child: Text(S.t('وەشانی تێست','نسخة تجريبية','Test version'),
+            style: const TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 13)))),
+        const SizedBox(height: 8),
+        _oneLine('© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون',
+          const TextStyle(color: Colors.white60, fontSize: 12.5), align: Alignment.center),
       ])),
-    ]))));
+    )));
   }
+
+  Widget _hero() => Stack(children: [
+    // faint golden sun watermark, like the web lobby
+    PositionedDirectional(end: -30, top: -34, child: IgnorePointer(
+      child: CustomPaint(size: const Size(170, 170), painter: _SunPainter()))),
+    Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Container(decoration: BoxDecoration(borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: gold, width: 2),
+            boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10, offset: Offset(0, 5))]),
+          child: ClipRRect(borderRadius: BorderRadius.circular(16),
+            child: Image.asset('assets/icon/icon.png', width: 66, height: 66, fit: BoxFit.cover))),
+        const SizedBox(width: 14),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _oneLine(S.t('دیوەخان','الديوان','Diwexan'),
+            const TextStyle(fontSize: 42, height: 1.15, fontWeight: FontWeight.bold, color: gold)),
+          _oneLine(S.t('شوێنی چا، هاوڕێ و یارییەکانی دیوەخان','مكان الشاي والأصدقاء والألعاب','Tea, friends and Diwexan games'),
+            const TextStyle(color: cream, fontSize: 15.5)),
+        ])),
+      ]),
+      const SizedBox(height: 14),
+      // language segmented pill — its own row so it never squeezes the title
+      Container(padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(color: Colors.black.withValues(alpha: .28), borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withValues(alpha: .14))),
+        child: Row(children: [
+          for (final l in ['ku','ar','en'])
+            Expanded(child: GestureDetector(
+              onTap: () async { S.lang = l; await Wallet.save(); widget.onLang(); setState(() {}); },
+              child: Container(height: 38, alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: S.lang == l ? const LinearGradient(colors: [Color(0xFFE8C766), Color(0xFFC49A2B)]) : null,
+                  borderRadius: BorderRadius.circular(12)),
+                child: Text(l == 'ku' ? 'کوردی' : l == 'ar' ? 'عربي' : 'EN',
+                  style: TextStyle(color: S.lang == l ? const Color(0xFF2A1E05) : Colors.white70,
+                    fontWeight: FontWeight.bold, fontSize: 15))))),
+        ])),
+    ]),
+  ]);
+
+  Widget _cupsBar() => Stack(children: [
+    Container(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: _gloss(const [Color(0xFF14524A), Color(0xFF0A332F)], radius: 22),
+      child: Row(children: [
+        Container(width: 52, height: 52, alignment: Alignment.center,
+          decoration: BoxDecoration(shape: BoxShape.circle,
+            gradient: const RadialGradient(colors: [Color(0xFFF3D98B), Color(0xFFC49A2B)]),
+            border: Border.all(color: Colors.white.withValues(alpha: .5)),
+            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8, offset: Offset(0, 4))]),
+          child: const Text('🍵', style: TextStyle(fontSize: 27))),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _oneLine(S.t('پیاڵەی زێڕین','الأكواب الذهبية','Golden Tea Cups'),
+            const TextStyle(color: Colors.white70, fontSize: 13.5)),
+          _oneLine('${Wallet.cups}', const TextStyle(color: cream, fontSize: 26, height: 1.1, fontWeight: FontWeight.bold)),
+        ])),
+        _goldButton(S.t('ڕیکلام ببینە','شاهد إعلانًا','Watch ad'), () async {
+          Wallet.cups += 100; await Wallet.save(); setState(() {});
+          snack(S.t('ڕیکلامی تێست: +١٠٠ پیاڵە (پارەی ڕاستەقینە نییە)','إعلان تجريبي: +١٠٠','Test ad: +100 cups'));
+        }, height: 46, fontSize: 15),
+      ])),
+    _shine(radius: 22),
+  ]);
+
+  Widget _goldButton(String label, VoidCallback onTap, {double height = 54, double fontSize = 18}) =>
+    Container(height: height, decoration: BoxDecoration(borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [Color(0xFFF0D27A), Color(0xFFD4AF37), Color(0xFFB8912A)]),
+        border: Border.all(color: const Color(0xFFFFE9A8), width: 1),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10, offset: Offset(0, 5))]),
+      child: Material(color: Colors.transparent, child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap,
+        child: Center(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, softWrap: false,
+            style: TextStyle(color: const Color(0xFF2A1E05), fontSize: fontSize, fontWeight: FontWeight.bold))))))));
+
+  Widget _glassButton(String label, IconData icon, VoidCallback onTap) =>
+    Container(height: 50, decoration: BoxDecoration(borderRadius: BorderRadius.circular(16),
+        color: Colors.white.withValues(alpha: .09),
+        border: Border.all(color: Colors.white.withValues(alpha: .28))),
+      child: Material(color: Colors.transparent, child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap,
+        child: Center(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, color: const Color(0xFF9FE8DC), size: 20), const SizedBox(width: 7),
+            Text(label, maxLines: 1, softWrap: false,
+              style: const TextStyle(color: Color(0xFFCFF7EF), fontSize: 16, fontWeight: FontWeight.bold)),
+          ])))))));
+
+  Widget _gameCard((String, String, String, String, String, Color) g) => Stack(children: [
+    Container(padding: const EdgeInsets.all(16),
+      decoration: _gloss([g.$6, Color.lerp(g.$6, Colors.black, .45)!]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Container(width: 92, height: 76, decoration: BoxDecoration(borderRadius: BorderRadius.circular(16),
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: [Colors.black.withValues(alpha: .32), Colors.black.withValues(alpha: .12)]),
+              border: Border.all(color: gold.withValues(alpha: .5))),
+            child: CustomPaint(painter: _GameArtPainter(g.$1))),
+          const SizedBox(width: 14),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _oneLine(S.t(g.$2, g.$3, g.$4),
+              const TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.bold, color: cream)),
+            const SizedBox(height: 3),
+            _oneLine(g.$5, TextStyle(color: Colors.white.withValues(alpha: .82), fontSize: 14)),
+          ])),
+        ]),
+        const SizedBox(height: 14),
+        _goldButton(S.t('بەرامبەر کۆمپیوتەر','ضد الكمبيوتر','Vs Computer'), () => play(g.$1)),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _glassButton(S.t('یاری ئۆنلاین','العب عبر الإنترنت','Play Online'), Icons.public,
+            () => snack(S.t('یاری ئۆنلاین لە وەشانی تێستدا هێشتا نییە','اللعب عبر الإنترنت قريبًا','Online coming soon (test)')))),
+          const SizedBox(width: 10),
+          Expanded(child: _glassButton(S.t('لەگەڵ هاوڕێیان','مع الأصدقاء','With Friends'), Icons.people,
+            () => snack(S.t('لەگەڵ هاوڕێیان لە وەشانی تێستدا هێشتا نییە','مع الأصدقاء قريبًا','Friends coming soon (test)')))),
+        ]),
+      ])),
+    _shine(),
+  ]);
+
+  Widget _sectionTitle(String text) => Row(children: [
+    Text(text, style: const TextStyle(color: cream, fontSize: 21, fontWeight: FontWeight.bold)),
+    const SizedBox(width: 12),
+    Expanded(child: Container(height: 1.4,
+      decoration: BoxDecoration(gradient: LinearGradient(colors: [gold.withValues(alpha: .8), gold.withValues(alpha: 0)])))),
+  ]);
+
   Widget _themes() {
-    final themes = [('flag','ئاڵای کوردستان',0,Colors.green),('jemedani','جەمەدانی ڕەش و سپی',300,Colors.grey),
-      ('kilim','نەخشی فەرشی کوردی',350,Colors.deepOrange),('citadel','قەڵای هەولێر',400,Colors.brown),
-      ('newroz','ئاگری نەورۆز',500,Colors.red),('gold','زێڕینی پاشایی',600,gold)];
+    final themes = [('flag','ئاڵای کوردستان',0),('jemedani','جەمەدانی ڕەش و سپی',300),
+      ('kilim','نەخشی فەرشی کوردی',350),('citadel','قەڵای هەولێر',400),
+      ('newroz','ئاگری نەورۆز',500),('gold','زێڕینی پاشایی',600)];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(S.t('دیزاینی مێز','تصميم الطاولة','Table design'), style: const TextStyle(color: cream, fontSize: 20, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final th in themes)
-          ChoiceChip(avatar: CircleAvatar(backgroundColor: th.$4, radius: 8),
-            label: Text(Wallet.themes.contains(th.$1) ? th.$2 : '${th.$2} • ${th.$3} 🍵'),
-            selected: Wallet.theme == th.$1,
-            onSelected: (_) async {
-              if (!Wallet.themes.contains(th.$1)) {
+      _sectionTitle(S.t('دیزاینی مێز','تصميم الطاولة','Table design')),
+      const SizedBox(height: 12),
+      SizedBox(height: 118, child: ListView.separated(scrollDirection: Axis.horizontal,
+        itemCount: themes.length, separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (_, i) {
+          final th = themes[i];
+          final owned = Wallet.themes.contains(th.$1), selected = Wallet.theme == th.$1;
+          return GestureDetector(onTap: () async {
+              if (!owned) {
                 if (Wallet.cups < th.$3) { snack(S.t('پیاڵەت کەمە','أكوابك قليلة','Not enough cups')); return; }
                 Wallet.cups -= th.$3; Wallet.themes.add(th.$1);
               }
               Wallet.theme = th.$1; await Wallet.save(); setState(() {});
-            }),
-      ]),
+            },
+            child: Container(width: 132, padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(18),
+                color: Colors.white.withValues(alpha: .06),
+                border: Border.all(color: selected ? gold : Colors.white.withValues(alpha: .18), width: selected ? 2.2 : 1),
+                boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 8, offset: Offset(0, 4))]),
+              child: Column(children: [
+                Expanded(child: Stack(children: [
+                  Positioned.fill(child: ClipRRect(borderRadius: BorderRadius.circular(12),
+                    child: CustomPaint(painter: _ThemeArtPainter(th.$1), size: Size.infinite))),
+                  if (selected) PositionedDirectional(end: 5, top: 5, child: Container(width: 24, height: 24,
+                    decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF2E9E5B)),
+                    child: const Icon(Icons.check, color: Colors.white, size: 16))),
+                  if (!owned) PositionedDirectional(start: 5, bottom: 5, child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: .72), borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: gold.withValues(alpha: .7))),
+                    child: Text('🍵 ${th.$3}', style: const TextStyle(color: gold, fontSize: 12.5, fontWeight: FontWeight.bold)))),
+                ])),
+                const SizedBox(height: 7),
+                _oneLine(th.$2, const TextStyle(color: cream, fontSize: 13.5, fontWeight: FontWeight.bold),
+                  align: Alignment.center),
+              ])));
+        })),
     ]);
   }
+
   Widget _gifts() {
     final gifts = [('🍵','چای گەرم',10),('☕','قاوەی قەزوان',25),('🌼','گوڵە نێرگز',50),('🧣','جەمەدانی',100),('🗡️','خەنجەری زێڕین',250),('🔥','مەشخەڵی نەورۆز',500)];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SizedBox(height: 16),
-      Text(S.t('دیاری بنێرە','أرسل هدية','Send a gift'), style: const TextStyle(color: cream, fontSize: 20, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final g in gifts)
-          ActionChip(label: Text('${g.$1} ${g.$2} • ${g.$3}'), onPressed: () async {
-            if (Wallet.cups < g.$3) { snack(S.t('پیاڵەت کەمە','أكوابك قليلة','Not enough cups')); return; }
-            Wallet.cups -= g.$3; await Wallet.save(); setState(() {}); snack('${g.$1} ${g.$2} ✓');
-          }),
-      ]),
+      _sectionTitle(S.t('دیاری بنێرە','أرسل هدية','Send a gift')),
+      const SizedBox(height: 12),
+      GridView.count(crossAxisCount: 3, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: .92,
+        children: [
+          for (final g in gifts)
+            GestureDetector(onTap: () async {
+                if (Wallet.cups < g.$3) { snack(S.t('پیاڵەت کەمە','أكوابك قليلة','Not enough cups')); return; }
+                Wallet.cups -= g.$3; await Wallet.save(); setState(() {}); snack('${g.$1} ${g.$2} ✓');
+              },
+              child: Stack(children: [
+                Container(padding: const EdgeInsets.all(8),
+                  decoration: _gloss(const [Color(0xFF11463F), Color(0xFF082E2B)], radius: 18,
+                    border: gold.withValues(alpha: .35)),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Container(width: 46, height: 46, alignment: Alignment.center,
+                      decoration: BoxDecoration(shape: BoxShape.circle,
+                        gradient: const RadialGradient(colors: [Color(0xFFF3D98B), Color(0xFFC49A2B)]),
+                        border: Border.all(color: Colors.white.withValues(alpha: .45))),
+                      child: Text(g.$1, style: const TextStyle(fontSize: 24))),
+                    const SizedBox(height: 7),
+                    _oneLine(g.$2, const TextStyle(color: cream, fontSize: 13.5, fontWeight: FontWeight.bold),
+                      align: Alignment.center),
+                    const SizedBox(height: 4),
+                    Text('🍵 ${g.$3}', style: const TextStyle(color: gold, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                  ])),
+                _shine(radius: 18),
+              ])),
+        ]),
     ]);
   }
+}
+
+// Golden 21-ray sun watermark (Kurdistan flag sun), very faint.
+class _SunPainter extends CustomPainter {
+  @override void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final p = Paint()..color = gold.withValues(alpha: .10)..strokeWidth = 5..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 21; i++) {
+      final a = i * 2 * pi / 21;
+      canvas.drawLine(c + Offset(cos(a), sin(a)) * 26, c + Offset(cos(a), sin(a)) * 78, p);
+    }
+    canvas.drawCircle(c, 24, Paint()..color = gold.withValues(alpha: .10));
+  }
+  @override bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+// Small glossy illustrations for the four game cards (drawn, no emoji).
+class _GameArtPainter extends CustomPainter {
+  final String game;
+  const _GameArtPainter(this.game);
+  @override void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final ivory = Paint()..color = const Color(0xFFFFF8E7);
+    final shadow = Paint()..color = Colors.black.withValues(alpha: .35);
+    void rrect(Rect r, double rad, Paint p) => canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(rad)), p);
+    void pips(Offset c, int n, double s) {
+      final dot = Paint()..color = const Color(0xFF263238);
+      final offs = switch (n) {
+        1 => [Offset.zero], 2 => [const Offset(-1, -1), const Offset(1, 1)],
+        3 => [const Offset(-1, -1), Offset.zero, const Offset(1, 1)],
+        4 => [const Offset(-1, -1), const Offset(1, -1), const Offset(-1, 1), const Offset(1, 1)],
+        5 => [const Offset(-1, -1), const Offset(1, -1), Offset.zero, const Offset(-1, 1), const Offset(1, 1)],
+        _ => [const Offset(-1, -1), const Offset(1, -1), const Offset(-1, 0), const Offset(1, 0), const Offset(-1, 1), const Offset(1, 1)],
+      };
+      for (final o in offs) { canvas.drawCircle(c + o * s, 2.6, dot); }
+    }
+    switch (game) {
+      case 'domino':
+        for (final (dx, dy, a, b) in [(8.0, 16.0, 6, 3), (34.0, 8.0, 5, 5)]) {
+          rrect(Rect.fromLTWH(dx + 2, dy + 3, 46, 30), 6, shadow);
+          rrect(Rect.fromLTWH(dx, dy, 46, 30), 6, ivory);
+          canvas.drawRect(Rect.fromLTWH(dx + 22, dy + 4, 2, 22), Paint()..color = gold);
+          pips(Offset(dx + 11, dy + 15), a, 5.5);
+          pips(Offset(dx + 35, dy + 15), b, 5.5);
+        }
+      case 'backgammon':
+        rrect(Rect.fromLTWH(8, 10, w - 16, h - 20), 8, Paint()..color = const Color(0xFF8D5A2B));
+        rrect(Rect.fromLTWH(12, 14, w - 24, h - 28), 6, Paint()..color = const Color(0xFFE8D3A8));
+        for (var i = 0; i < 6; i++) {
+          final x = 16.0 + i * (w - 32) / 6;
+          final tri = Path()..moveTo(x, 16)..lineTo(x + (w - 32) / 6 - 2, 16)..lineTo(x + (w - 32) / 12 - 1, h / 2 - 4)..close();
+          canvas.drawPath(tri, Paint()..color = i.isEven ? const Color(0xFF7A3B1E) : const Color(0xFF14524A));
+        }
+        for (final (cx, cy, col) in [(26.0, h - 24, const Color(0xFFFFF8E7)), (44.0, h - 24, const Color(0xFF222222)), (62.0, h - 24, const Color(0xFFFFF8E7))]) {
+          canvas.drawCircle(Offset(cx, cy), 8, Paint()..color = col);
+          canvas.drawCircle(Offset(cx, cy), 8, Paint()..style = PaintingStyle.stroke..color = gold..strokeWidth = 1.6);
+        }
+        rrect(Rect.fromLTWH(w - 34, h - 36, 22, 22), 5, ivory);
+        pips(Offset(w - 23, h - 25), 5, 5);
+      case 'okey':
+        rrect(Rect.fromLTWH(8, h - 26, w - 16, 14), 4, Paint()..color = const Color(0xFF7A4A21));
+        const cols = [Color(0xFFC62828), Color(0xFF1565C0), Color(0xFF263238), Color(0xFFB8860B)];
+        for (var i = 0; i < 4; i++) {
+          final x = 12.0 + i * 19;
+          rrect(Rect.fromLTWH(x + 1.5, 14, 17, 34), 4, shadow);
+          rrect(Rect.fromLTWH(x, 12, 17, 34), 4, ivory);
+          final tp = TextPainter(text: TextSpan(text: '${[7, 13, 5, 9][i]}',
+              style: TextStyle(color: cols[i], fontSize: 14, fontWeight: FontWeight.bold)),
+            textDirection: TextDirection.ltr)..layout();
+          tp.paint(canvas, Offset(x + (17 - tp.width) / 2, 18));
+          canvas.drawCircle(Offset(x + 8.5, 40), 2.4, Paint()..color = cols[i]);
+        }
+      default: // ludo
+        final cell = (w - 28) / 3;
+        const cols = [Color(0xFFC62828), Color(0xFF2E9E5B), Color(0xFFF2C230), Color(0xFF1565C0)];
+        final pos = [(0, 0), (2, 0), (0, 2), (2, 2)];
+        for (var i = 0; i < 4; i++) {
+          final r = Rect.fromLTWH(14 + pos[i].$1 * cell, 8 + pos[i].$2 * cell, cell - 4, cell - 4);
+          rrect(r, 7, Paint()..color = cols[i]);
+          canvas.drawCircle(r.center, 7, ivory);
+          canvas.drawCircle(r.center, 7, Paint()..style = PaintingStyle.stroke..color = cols[i]..strokeWidth = 2.4);
+        }
+        rrect(Rect.fromLTWH(14 + cell, 8 + cell, cell - 4, cell - 4), 7, ivory);
+        final star = TextPainter(text: const TextSpan(text: '★', style: TextStyle(color: Color(0xFFB8912A), fontSize: 17)),
+          textDirection: TextDirection.ltr)..layout();
+        star.paint(canvas, Offset(14 + cell + (cell - 4 - star.width) / 2, 8 + cell + (cell - 4 - star.height) / 2));
+    }
+  }
+  @override bool shouldRepaint(covariant _GameArtPainter old) => old.game != game;
+}
+
+// Mini table-theme artwork.
+class _ThemeArtPainter extends CustomPainter {
+  final String theme;
+  const _ThemeArtPainter(this.theme);
+  @override void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    void fill(Color c) => canvas.drawRect(Offset.zero & size, Paint()..color = c);
+    switch (theme) {
+      case 'flag':
+        canvas.drawRect(Rect.fromLTWH(0, 0, w, h / 3), Paint()..color = const Color(0xFFD21034));
+        canvas.drawRect(Rect.fromLTWH(0, h / 3, w, h / 3), Paint()..color = Colors.white);
+        canvas.drawRect(Rect.fromLTWH(0, 2 * h / 3, w, h / 3), Paint()..color = const Color(0xFF007A3D));
+        final c = Offset(w / 2, h / 2);
+        final p = Paint()..color = const Color(0xFFF2C230)..strokeWidth = 2.6..strokeCap = StrokeCap.round;
+        for (var i = 0; i < 21; i++) {
+          final a = i * 2 * pi / 21;
+          canvas.drawLine(c + Offset(cos(a), sin(a)) * 8, c + Offset(cos(a), sin(a)) * 20, p);
+        }
+        canvas.drawCircle(c, 8, Paint()..color = const Color(0xFFF2C230));
+      case 'jemedani':
+        fill(const Color(0xFF1C1C1C));
+        final p = Paint()..color = Colors.white.withValues(alpha: .85)..strokeWidth = 2;
+        for (var x = -h; x < w; x += 12) {
+          canvas.drawLine(Offset(x, 0), Offset(x + h, h), p);
+          canvas.drawLine(Offset(x + h, 0), Offset(x, h), p);
+        }
+      case 'kilim':
+        fill(const Color(0xFF0E3A3A));
+        const cols = [Color(0xFFC4502B), Color(0xFFF2C230), Color(0xFF8E2F4F)];
+        for (var i = 0; i < 3; i++) {
+          final cx = w * (i + .5) / 3, cy = h / 2;
+          for (var k = 0; k < 3; k++) {
+            final s = 20.0 - k * 6;
+            final d = Path()..moveTo(cx, cy - s)..lineTo(cx + s, cy)..lineTo(cx, cy + s)..lineTo(cx - s, cy)..close();
+            canvas.drawPath(d, Paint()..color = cols[(i + k) % 3]);
+          }
+        }
+      case 'citadel':
+        final grad = Paint()..shader = const LinearGradient(colors: [Color(0xFFF2C230), Color(0xFFC4502B)])
+          .createShader(Offset.zero & size);
+        canvas.drawRect(Offset.zero & size, grad);
+        final sil = Paint()..color = const Color(0xFF4A2C14);
+        final hill = Path()..moveTo(0, h)..lineTo(w * .28, h * .42)..lineTo(w * .72, h * .42)..lineTo(w, h)..close();
+        canvas.drawPath(hill, sil);
+        canvas.drawRect(Rect.fromLTWH(w * .36, h * .2, w * .28, h * .24), sil);
+        for (var i = 0; i < 4; i++) {
+          canvas.drawRect(Rect.fromLTWH(w * .36 + i * w * .075, h * .13, w * .045, h * .09), sil);
+        }
+      case 'newroz':
+        fill(const Color(0xFF2A0E04));
+        for (final (fx, s, col) in [(.5, 30.0, const Color(0xFFE65100)), (.5, 21.0, const Color(0xFFF2C230)), (.38, 17.0, const Color(0xFFC62828)), (.62, 17.0, const Color(0xFFC62828))]) {
+          final cx = w * fx;
+          final flame = Path()..moveTo(cx, h * .88 - s * 1.7)
+            ..quadraticBezierTo(cx + s * .75, h * .88 - s * .6, cx, h * .88)
+            ..quadraticBezierTo(cx - s * .75, h * .88 - s * .6, cx, h * .88 - s * 1.7)..close();
+          canvas.drawPath(flame, Paint()..color = col.withValues(alpha: .92));
+        }
+      default: // gold
+        final grad = Paint()..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFFF3D98B), Color(0xFFB8912A), Color(0xFFE8C766)]).createShader(Offset.zero & size);
+        canvas.drawRect(Offset.zero & size, grad);
+        final tp = TextPainter(text: const TextSpan(text: '👑', style: TextStyle(fontSize: 30)),
+          textDirection: TextDirection.ltr)..layout();
+        tp.paint(canvas, Offset((w - tp.width) / 2, (h - tp.height) / 2));
+    }
+    // gloss
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, h / 2),
+      Paint()..color = Colors.white.withValues(alpha: .13));
+  }
+  @override bool shouldRepaint(covariant _ThemeArtPainter old) => old.theme != theme;
 }
 
 Color tableColor() => switch (Wallet.theme) {
