@@ -21,6 +21,38 @@ const gold = Color(0xFFD4AF37);
 const teal = Color(0xFF0B3B39);
 const cream = Color(0xFFF7EEDD);
 
+
+/// Resolve the URL to load. The QR/invite deep link is applied LAST, on top
+/// of the cached/built-in site URL, so its code/query is never lost.
+/// An https invite link is used exactly as scanned (query + fragment kept).
+String resolveSiteUrl({required String baseUrl, String? deepLink}) {
+  if (deepLink == null || deepLink.isEmpty) return baseUrl;
+  final uri = Uri.tryParse(deepLink);
+  if (uri == null) return baseUrl;
+  if (uri.scheme == 'https' && uri.host == 'muse.ai') return deepLink;
+  if (uri.scheme != 'diwexan') return baseUrl;
+  final base = Uri.parse(baseUrl);
+  final q = Map<String, String>.from(base.queryParameters)
+    ..addAll(uri.queryParameters);
+  // diwexan://join/XXXX or diwexan://XXXX -> code=XXXX (host 'join' is the
+  // action, not a code, and must not pollute the query).
+  final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
+  if (!q.containsKey('code') && !q.containsKey('join') && !q.containsKey('invite')) {
+    if (segments.isNotEmpty) {
+      q['code'] = segments.last;
+    } else if (uri.host.isNotEmpty &&
+        !const {'join', 'invite', 'open'}.contains(uri.host)) {
+      q['code'] = uri.host;
+    }
+  }
+  return base
+      .replace(
+        queryParameters: q.isEmpty ? null : q,
+        fragment: uri.fragment.isEmpty ? null : uri.fragment,
+      )
+      .toString();
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -58,19 +90,14 @@ class SitePage extends StatefulWidget {
 
 class _SitePageState extends State<SitePage> {
   static const _links = MethodChannel('diwexan/links');
-  String? _deepQuery;
-
-  String _applyDeepLink(String? link) {
-    if (link == null || link.isEmpty) return _siteUrl;
-    final uri = Uri.tryParse(link);
-    if (uri == null) return _siteUrl;
-    if (uri.scheme == 'https' && uri.host == 'muse.ai') return link;
-    // diwexan://join?code=XXXX -> site URL carrying the same query
-    final base = Uri.parse(_siteUrl);
-    final q = Map<String, String>.from(base.queryParameters)..addAll(uri.queryParameters);
-    if (uri.host.isNotEmpty && !q.containsKey('join')) q['join'] = uri.host;
-    return base.replace(queryParameters: q.isEmpty ? null : q).toString();
-  }
+  // QR/invite deep link, kept until its page finishes loading successfully,
+  // so offline -> retry reloads the same invite instead of the bare site.
+  String? _pendingDeepLink;
+  // Set on a main-frame load error / load timeout. While set, a late
+  // onPageFinished (Android finishing its own error page) must NOT flip
+  // the app back to the site phase.
+  bool _mainFrameError = false;
+  int _loadGeneration = 0;
 
   _Phase _phase = _Phase.loading;
   WebViewController? _controller;
@@ -84,14 +111,14 @@ class _SitePageState extends State<SitePage> {
     if (widget.loadSite) {
       _links.setMethodCallHandler((call) async {
         if (call.method == 'onLink' && call.arguments is String) {
-          _siteUrl = _applyDeepLink(call.arguments as String);
+          _pendingDeepLink = call.arguments as String;
           await _start();
         }
       });
       () async {
         try {
           final link = await _links.invokeMethod<String>('initialLink');
-          if (link != null && link.isNotEmpty) _deepQuery = link;
+          if (link != null && link.isNotEmpty) _pendingDeepLink = link;
         } catch (_) {}
         await _start();
       }();
@@ -130,16 +157,19 @@ class _SitePageState extends State<SitePage> {
   }
 
   Future<void> _start() async {
-    if (_siteUrl.isEmpty) _siteUrl = _builtInUrl;
-    if (_deepQuery != null) { _siteUrl = _applyDeepLink(_deepQuery); _deepQuery = null; }
-    try {
-      final cached = (await _cacheFile.readAsString()).trim();
-      if (cached.startsWith('https://')) _siteUrl = cached;
-    } catch (_) {}
-    unawaited(_refreshConfigInBackground());
-    if (!mounted) return;
+    final generation = ++_loadGeneration;
+    _mainFrameError = false;
     _pageLoaded = false;
     _progress = 0;
+    var baseUrl = _builtInUrl;
+    try {
+      final cached = (await _cacheFile.readAsString()).trim();
+      if (cached.startsWith('https://')) baseUrl = cached;
+    } catch (_) {}
+    // Deep link applied last: the cached URL can never erase the QR code.
+    _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
+    unawaited(_refreshConfigInBackground());
+    if (!mounted || generation != _loadGeneration) return;
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(teal)
@@ -157,16 +187,24 @@ class _SitePageState extends State<SitePage> {
           return NavigationDecision.prevent;
         },
         onProgress: (p) {
-          if (!mounted) return;
+          if (!mounted || generation != _loadGeneration) return;
+          // Progress is not proof of load: never set _pageLoaded here, or
+          // a stalled/error page would suppress the offline fallback.
           setState(() => _progress = p);
-          if (p >= 55) _pageLoaded = true;
         },
         onPageFinished: (_) {
+          if (!mounted || generation != _loadGeneration) return;
+          if (_mainFrameError) return; // error page finishing: stay offline
           _pageLoaded = true;
-          if (mounted) setState(() { _phase = _Phase.site; _progress = 100; });
+          _pendingDeepLink = null; // invite delivered; later retries are plain
+          setState(() { _phase = _Phase.site; _progress = 100; });
         },
         onWebResourceError: (e) {
-          if (e.isForMainFrame == true && mounted) { _pageLoaded = false;
+          if (e.isForMainFrame == true &&
+              mounted &&
+              generation == _loadGeneration) {
+            _mainFrameError = true;
+            _pageLoaded = false;
             setState(() => _phase = _Phase.offline);
           }
         },
@@ -181,14 +219,19 @@ class _SitePageState extends State<SitePage> {
     }
     setState(() { _controller = controller; _phase = _Phase.site; });
     Timer(const Duration(seconds: 25), () {
-      if (mounted && !_pageLoaded && _phase == _Phase.site) {
+      if (mounted &&
+          generation == _loadGeneration &&
+          !_pageLoaded &&
+          _phase == _Phase.site) {
+        _mainFrameError = true;
         setState(() => _phase = _Phase.offline);
       }
     });
   }
 
   Future<void> _retry() async {
-    _siteUrl = _builtInUrl;
+    // Keep _pendingDeepLink: retrying an offline QR invite reloads the
+    // same invite (code intact), not the bare built-in site URL.
     await _start();
   }
 
