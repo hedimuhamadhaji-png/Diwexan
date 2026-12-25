@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -34,12 +37,47 @@ android {
         versionName = flutter.versionName
     }
 
+    // Release signing: ONE permanent keystore, supplied either by
+    // android/key.properties (local, gitignored) or by environment
+    // variables decoded from GitHub Secrets in CI (KEYSTORE_PATH,
+    // KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD — see README
+    // 'Signing'). The keystore itself is never committed. Without it
+    // the release build falls back to the debug key so test APKs still
+    // build; a debug-signed APK must never be the public release.
+    val keyProperties = Properties()
+    val keyPropertiesFile = rootProject.file("key.properties")
+    if (keyPropertiesFile.exists()) {
+        FileInputStream(keyPropertiesFile).use { keyProperties.load(it) }
+    }
+    fun signingValue(property: String, env: String): String? =
+        keyProperties.getProperty(property) ?: System.getenv(env)
+    val releaseStoreFile = signingValue("storeFile", "KEYSTORE_PATH")
+    val releaseStorePassword = signingValue("storePassword", "KEYSTORE_PASSWORD")
+    val releaseKeyAlias = signingValue("keyAlias", "KEY_ALIAS")
+    val releaseKeyPassword = signingValue("keyPassword", "KEY_PASSWORD")
+    val hasReleaseKeystore = listOf(
+        releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+    ).all { !it.isNullOrBlank() } && file(releaseStoreFile!!).exists()
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseKeystore) {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TEST ONLY: debug-signed. Before public release use ONE permanent
-            // release keystore from GitHub Secrets (see README 'Signing').
-            // Changing keys later breaks in-place updates for users.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                // TEST ONLY fallback: no permanent keystore configured.
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

@@ -1,12 +1,18 @@
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:diwexan/main.dart';
 
 void main() {
   resolveSiteUrlTests();
   allowlistTests();
-  testWidgets('fallback shows Diwexan name and copyright, no native games',
-      (tester) async {
+  errorHandlingTests();
+  testWidgets('fallback shows Diwexan name and copyright, no native games', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -28,7 +34,10 @@ void resolveSiteUrlTests() {
     expect(resolveSiteUrl(baseUrl: base, deepLink: link), link);
   });
   test('diwexan://join?code= keeps code, no join=join pollution', () {
-    final url = resolveSiteUrl(baseUrl: base, deepLink: 'diwexan://join?code=AB12');
+    final url = resolveSiteUrl(
+      baseUrl: base,
+      deepLink: 'diwexan://join?code=AB12',
+    );
     expect(Uri.parse(url).queryParameters, {'code': 'AB12'});
   });
   test('diwexan://join/AB12 becomes code=AB12', () {
@@ -48,41 +57,136 @@ void allowlistTests() {
     expect(isAllowedSiteUrl(base), isTrue);
     expect(isAllowedSiteUrl('$base?code=AB12#invite=DWX-1'), isTrue);
     expect(isAllowedSiteUrl('https://muse.ai/s/other-space/token'), isFalse);
-    expect(isAllowedSiteUrl('https://evil.muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew'), isFalse);
-    expect(isAllowedSiteUrl('http://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew'), isFalse);
-    expect(isAllowedSiteUrl('https://muse.ai@evil.example/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew'), isFalse);
+    expect(
+      isAllowedSiteUrl(
+        'https://evil.muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew',
+      ),
+      isFalse,
+    );
+    expect(
+      isAllowedSiteUrl(
+        'http://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew',
+      ),
+      isFalse,
+    );
+    expect(
+      isAllowedSiteUrl(
+        'https://muse.ai@evil.example/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew',
+      ),
+      isFalse,
+    );
     expect(isAllowedSiteUrl('javascript:alert(1)'), isFalse);
     expect(isAllowedSiteUrl('data:text/html,hi'), isFalse);
   });
   test('tampered base/config/deep link cannot move the app', () {
     expect(resolveSiteUrl(baseUrl: 'https://evil.example/phish'), base);
     expect(
-        resolveSiteUrl(baseUrl: base, deepLink: 'https://muse.ai/login'),
-        base);
+      resolveSiteUrl(baseUrl: base, deepLink: 'https://muse.ai/login'),
+      base,
+    );
     expect(
-        resolveSiteUrl(baseUrl: base, deepLink: 'https://evil.example/'),
-        base);
+      resolveSiteUrl(baseUrl: base, deepLink: 'https://evil.example/'),
+      base,
+    );
   });
   test('deep link injects only sanitised invite codes', () {
     final url = resolveSiteUrl(
-        baseUrl: base,
-        deepLink: 'diwexan://join?code=AB12&admin=1&next=https://evil.example');
+      baseUrl: base,
+      deepLink: 'diwexan://join?code=AB12&admin=1&next=https://evil.example',
+    );
     expect(Uri.parse(url).queryParameters, {'code': 'AB12'});
     final bad = resolveSiteUrl(
-        baseUrl: base, deepLink: 'diwexan://join?code=<script>');
+      baseUrl: base,
+      deepLink: 'diwexan://join?code=<script>',
+    );
     expect(Uri.parse(bad).queryParameters.containsKey('code'), isFalse);
   });
   test('external allowlist: share + official releases only', () {
     expect(isAllowedExternalUrl('https://wa.me/?text=hi'), isTrue);
     expect(isAllowedExternalUrl('https://t.me/share/url?url=x'), isTrue);
     expect(
-        isAllowedExternalUrl(
-            'https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest'),
-        isTrue);
-    expect(isAllowedExternalUrl('https://github.com/someone-else/evil'), isFalse);
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest',
+      ),
+      isTrue,
+    );
+    expect(
+      isAllowedExternalUrl('https://github.com/someone-else/evil'),
+      isFalse,
+    );
     expect(isAllowedExternalUrl('https://evil.example/'), isFalse);
-    expect(isAllowedExternalUrl('intent://scan#Intent;scheme=zxing;end'), isFalse);
+    expect(
+      isAllowedExternalUrl('intent://scan#Intent;scheme=zxing;end'),
+      isFalse,
+    );
     expect(isAllowedExternalUrl('file:///etc/passwd'), isFalse);
     expect(isAllowedExternalUrl('tel:+123'), isFalse);
+  });
+}
+
+void errorHandlingTests() {
+  const base =
+      'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew';
+  test('diwexan://CODE host form is ignored (manifest is join-only)', () {
+    // URI hosts are lowercased, so a host-as-code form would corrupt
+    // case-sensitive codes; only diwexan://join/... is supported.
+    expect(resolveSiteUrl(baseUrl: base, deepLink: 'diwexan://AB12'), base);
+    expect(
+      resolveSiteUrl(baseUrl: base, deepLink: 'diwexan://evil?code=AB12'),
+      base,
+    );
+  });
+  test('network errors show offline, cancelled/non-network do not', () {
+    WebResourceError err(WebResourceErrorType? t, [String d = 'x']) =>
+        WebResourceError(
+          errorCode: -6,
+          description: d,
+          errorType: t,
+          isForMainFrame: true,
+        );
+    expect(isNetworkError(err(WebResourceErrorType.connect)), isTrue);
+    expect(isNetworkError(err(WebResourceErrorType.hostLookup)), isTrue);
+    expect(isNetworkError(err(WebResourceErrorType.timeout)), isTrue);
+    expect(isNetworkError(err(WebResourceErrorType.badUrl)), isFalse);
+    expect(
+      isNetworkError(err(WebResourceErrorType.unsupportedScheme)),
+      isFalse,
+    );
+    expect(
+      isNetworkError(err(WebResourceErrorType.unknown, 'net::ERR_ABORTED')),
+      isFalse,
+    );
+    expect(
+      isNetworkError(err(WebResourceErrorType.connect, 'net::ERR_CANCELED')),
+      isFalse,
+    );
+  });
+  test('main-frame HTTP error detected, subresource/status ignored', () {
+    HttpResponseError http(String uri, int status) => HttpResponseError(
+      request: WebResourceRequest(uri: Uri.parse(uri)),
+      response: WebResourceResponse(uri: Uri.parse(uri), statusCode: status),
+    );
+    expect(isMainFrameHttpError(http(base, 500), base), isTrue);
+    expect(isMainFrameHttpError(http('$base?code=AB12', 404), base), isTrue);
+    expect(isMainFrameHttpError(http(base, 200), base), isFalse);
+    expect(
+      isMainFrameHttpError(http('https://muse.ai/assets/app.js', 404), base),
+      isFalse,
+    );
+    expect(
+      isMainFrameHttpError(http('https://evil.example/s/x', 500), base),
+      isFalse,
+    );
+  });
+  test('connectivity and cache file helpers', () {
+    expect(hasNetwork([ConnectivityResult.none]), isFalse);
+    expect(
+      hasNetwork([ConnectivityResult.none, ConnectivityResult.wifi]),
+      isTrue,
+    );
+    expect(
+      cacheFileIn(Directory('/data/app')).path,
+      '/data/app/diwexan_url.txt',
+    );
   });
 }

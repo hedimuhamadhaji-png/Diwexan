@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/services.dart';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -14,9 +17,11 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 /// there is no connection or the site is not published yet.
 const _configUrl =
     'https://raw.githubusercontent.com/hedimuhamadhaji-png/Diwexan/main/app-config.json';
-const _builtInUrl = String.fromEnvironment('DIWEXAN_URL',
-    defaultValue:
-        'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew');
+const _builtInUrl = String.fromEnvironment(
+  'DIWEXAN_URL',
+  defaultValue: 'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew',
+);
+
 /// Exact-link allowlist (security panel): the app may only ever load this
 /// one published Diwexan page (plus its invite query/fragment). A config
 /// file, QR code or web page can never point the app at another site —
@@ -43,8 +48,12 @@ bool isAllowedExternalUrl(String url) {
   if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
     return false;
   }
-  if (const {'wa.me', 'api.whatsapp.com', 't.me', 'telegram.me'}
-      .contains(uri.host)) {
+  if (const {
+    'wa.me',
+    'api.whatsapp.com',
+    't.me',
+    'telegram.me',
+  }.contains(uri.host)) {
     return true;
   }
   return uri.host == 'github.com' &&
@@ -56,7 +65,6 @@ final _codePattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 const gold = Color(0xFFD4AF37);
 const teal = Color(0xFF0B3B39);
 const cream = Color(0xFFF7EEDD);
-
 
 /// Resolve the URL to load. The QR/invite deep link is applied LAST, on top
 /// of the cached/built-in site URL, so its code/query is never lost.
@@ -79,10 +87,17 @@ String resolveSiteUrl({required String baseUrl, String? deepLink}) {
     final value = uri.queryParameters[key];
     if (value != null && _codePattern.hasMatch(value)) q[key] = value;
   }
-  // diwexan://join/XXXX or diwexan://XXXX -> code=XXXX (host 'join' is the
-  // action, not a code, and must not pollute the query).
-  final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
-  if (!q.containsKey('code') && !q.containsKey('join') && !q.containsKey('invite')) {
+  // Only diwexan://join/XXXX and diwexan://join?code=XXXX are supported,
+  // matching the manifest intent-filter (host 'join'). A host-as-code
+  // form (diwexan://XXXX) is deliberately NOT supported: Android never
+  // delivers it, and URI hosts are lowercased, which would corrupt
+  // case-sensitive invite codes. Host 'join' is the action, not a code,
+  // and must not pollute the query.
+  if (uri.host != 'join') return safeBase;
+  if (!q.containsKey('code') &&
+      !q.containsKey('join') &&
+      !q.containsKey('invite')) {
+    final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
     if (segments.isNotEmpty && _codePattern.hasMatch(segments.last)) {
       q['code'] = segments.last;
     }
@@ -97,12 +112,60 @@ String resolveSiteUrl({required String baseUrl, String? deepLink}) {
       .toString();
 }
 
+/// True when a main-frame resource error means "no usable connection"
+/// and the Kurdish offline fallback should show. Cancelled navigations
+/// (a new load superseding the old one) and non-network errors such as
+/// a malformed URL must not flip the app offline.
+bool isNetworkError(WebResourceError error) {
+  final description = error.description.toUpperCase();
+  if (description.contains('ERR_ABORTED') ||
+      description.contains('ERR_CANCELED') ||
+      description.contains('ERR_CANCELLED') ||
+      description.contains('CANCEL')) {
+    return false;
+  }
+  return switch (error.errorType) {
+    WebResourceErrorType.connect ||
+    WebResourceErrorType.hostLookup ||
+    WebResourceErrorType.timeout ||
+    WebResourceErrorType.io ||
+    WebResourceErrorType.failedSslHandshake ||
+    WebResourceErrorType.tooManyRequests ||
+    WebResourceErrorType.unknown ||
+    null => true,
+    _ => false,
+  };
+}
+
+/// True when an HTTP error response is for the main site page itself
+/// (not a subresource), so a muse.ai 4xx/5xx/maintenance page shows the
+/// Kurdish retry fallback instead of looking like a loaded site.
+bool isMainFrameHttpError(HttpResponseError error, String siteUrl) {
+  final status = error.response?.statusCode ?? 0;
+  if (status < 400) return false;
+  final uri = error.request?.uri ?? error.response?.uri;
+  if (uri == null) return false;
+  return uri.scheme == 'https' &&
+      uri.host == 'muse.ai' &&
+      uri.path == Uri.parse(siteUrl).path;
+}
+
+/// True when connectivity results say some network is available again.
+bool hasNetwork(List<ConnectivityResult> results) =>
+    results.any((r) => r != ConnectivityResult.none);
+
+/// The cached site-URL file inside the app support directory (private to
+/// the app, not cleared like the system temp directory).
+File cacheFileIn(Directory dir) => File('${dir.path}/diwexan_url.txt');
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: teal,
-    statusBarIconBrightness: Brightness.light,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: teal,
+      statusBarIconBrightness: Brightness.light,
+    ),
+  );
   runApp(const DiwexanApp());
 }
 
@@ -111,16 +174,19 @@ class DiwexanApp extends StatelessWidget {
   final bool loadSite;
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Diwexan Test',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          fontFamily: 'Vazirmatn',
-          fontFamilyFallback: const ['NotoSansArabic'],
-          scaffoldBackgroundColor: teal,
-          colorScheme: ColorScheme.fromSeed(seedColor: teal, brightness: Brightness.dark),
-        ),
-        home: SitePage(loadSite: loadSite),
-      );
+    title: 'Diwexan Test',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      fontFamily: 'Vazirmatn',
+      fontFamilyFallback: const ['NotoSansArabic'],
+      scaffoldBackgroundColor: teal,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: teal,
+        brightness: Brightness.dark,
+      ),
+    ),
+    home: SitePage(loadSite: loadSite),
+  );
 }
 
 enum _Phase { loading, site, offline }
@@ -134,17 +200,30 @@ class SitePage extends StatefulWidget {
 
 class _SitePageState extends State<SitePage> {
   static const _links = MethodChannel('diwexan/links');
-  // QR/invite deep link, kept until its page finishes loading successfully,
-  // so offline -> retry reloads the same invite instead of the bare site.
+
+  // QR/invite deep link, kept until its page finishes loading, so an
+  // offline -> retry reloads the same invite instead of the bare site.
+  // It is cleared once delivered, and also when the server itself
+  // answers with an error (the invite reached the site and failed, so
+  // retrying it forever would loop); a pure network failure keeps it.
   String? _pendingDeepLink;
+
   // Set on a main-frame load error / load timeout. While set, a late
   // onPageFinished (Android finishing its own error page) must NOT flip
   // the app back to the site phase.
   bool _mainFrameError = false;
   int _loadGeneration = 0;
+  bool _starting = false;
 
   _Phase _phase = _Phase.loading;
+
+  // ONE controller for the page's whole life: retries and deep links
+  // reload it instead of creating a new WebViewController each time
+  // (which leaked the old platform view on every _start()).
   WebViewController? _controller;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  Timer? _loadTimeout;
+  Future<File>? _cacheFileFuture;
   String _siteUrl = _builtInUrl;
   bool _pageLoaded = false;
   int _progress = 0;
@@ -153,6 +232,17 @@ class _SitePageState extends State<SitePage> {
   void initState() {
     super.initState();
     if (widget.loadSite) {
+      _controller = _createController();
+      // Auto-retry: when the network comes back while the offline
+      // fallback is showing, reload without waiting for a tap.
+      _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+        if (hasNetwork(results) &&
+            _phase == _Phase.offline &&
+            !_starting &&
+            mounted) {
+          unawaited(_start());
+        }
+      });
       _links.setMethodCallHandler((call) async {
         if (call.method == 'onLink' && call.arguments is String) {
           _pendingDeepLink = call.arguments as String;
@@ -169,6 +259,100 @@ class _SitePageState extends State<SitePage> {
     } else {
       _phase = _Phase.offline;
     }
+  }
+
+  @override
+  void dispose() {
+    _loadTimeout?.cancel();
+    unawaited(_connectivitySub?.cancel());
+    _links.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  WebViewController _createController() {
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(teal)
+      ..enableZoom(false)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (req) {
+            // Exact-link allowlist: only the published Diwexan page loads
+            // inside the app. Allowlisted share/release links open in their
+            // own app; every other link (other muse.ai pages, data:,
+            // javascript:, file:, intent:, unknown hosts) is blocked.
+            if (isAllowedSiteUrl(req.url) || req.url == 'about:blank') {
+              return NavigationDecision.navigate;
+            }
+            if (isAllowedExternalUrl(req.url)) {
+              unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
+            }
+            return NavigationDecision.prevent;
+          },
+          onProgress: (p) {
+            if (!mounted) return;
+            // Progress is not proof of load: never set _pageLoaded here, or
+            // a stalled/error page would suppress the offline fallback.
+            setState(() => _progress = p);
+          },
+          onPageFinished: (_) {
+            if (!mounted || _mainFrameError) return;
+            _pageLoaded = true;
+            _pendingDeepLink = null; // invite delivered; later retries plain
+            _loadTimeout?.cancel();
+            setState(() {
+              _phase = _Phase.site;
+              _progress = 100;
+            });
+          },
+          onHttpError: (error) {
+            // Server answered with an error page: show the Kurdish retry
+            // fallback, not the error page as if it were the site. The
+            // invite reached the server, so clear it instead of looping.
+            if (!mounted || !isMainFrameHttpError(error, _siteUrl)) return;
+            _pendingDeepLink = null;
+            _goOffline();
+          },
+          onWebResourceError: (e) {
+            if (e.isForMainFrame != true || !mounted) return;
+            if (isNetworkError(e)) {
+              // No connection: keep the pending invite for the retry.
+              _goOffline();
+            } else if (!e.description.toUpperCase().contains('CANCEL') &&
+                !e.description.toUpperCase().contains('ERR_ABORTED')) {
+              // Non-network main-frame failure (bad URL, unsupported
+              // scheme, ...): fallback, and drop the pending invite so a
+              // broken link cannot loop on every retry.
+              _pendingDeepLink = null;
+              _goOffline();
+            }
+            // Cancelled navigation: a newer load superseded this one;
+            // ignore it completely.
+          },
+        ),
+      );
+    // Android hardening: hardware-accelerated WebView (manifest), DOM
+    // storage on by default, no tap needed for game sounds, and the
+    // page gets no file access, no geolocation and no mixed content.
+    // Subresource loads themselves cannot be allowlisted by
+    // onNavigationRequest (main frame only); these settings plus the
+    // exact-page main-frame allowlist are the available tightening.
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
+      unawaited(platform.setUseWideViewPort(true));
+      unawaited(platform.setAllowFileAccess(false));
+      unawaited(platform.setGeolocationEnabled(false));
+      unawaited(platform.setMixedContentMode(MixedContentMode.neverAllow));
+    }
+    return controller;
+  }
+
+  void _goOffline() {
+    _mainFrameError = true;
+    _pageLoaded = false;
+    _loadTimeout?.cancel();
+    if (mounted) setState(() => _phase = _Phase.offline);
   }
 
   Future<String> _fetchConfigUrl() async {
@@ -193,88 +377,54 @@ class _SitePageState extends State<SitePage> {
     }
   }
 
-  File get _cacheFile => File('${Directory.systemTemp.path}/diwexan_url.txt');
+  Future<File> get _cacheFile =>
+      _cacheFileFuture ??= getApplicationSupportDirectory().then(cacheFileIn);
 
   Future<void> _refreshConfigInBackground() async {
     // Never block first paint on GitHub: load baked/cached URL instantly,
     // refresh config silently for the next launch.
     final url = await _fetchConfigUrl();
     if (url.isNotEmpty) {
-      try { await _cacheFile.writeAsString(url); } catch (_) {}
+      try {
+        await (await _cacheFile).writeAsString(url);
+      } catch (_) {}
     }
   }
 
   Future<void> _start() async {
+    final controller = _controller;
+    if (controller == null) return;
     final generation = ++_loadGeneration;
+    _starting = true;
     _mainFrameError = false;
     _pageLoaded = false;
     _progress = 0;
+    _loadTimeout?.cancel();
     var baseUrl = _builtInUrl;
     try {
-      final cached = (await _cacheFile.readAsString()).trim();
+      final cached = (await (await _cacheFile).readAsString()).trim();
+      // Allowlist validation on read: a tampered cache is ignored.
       if (isAllowedSiteUrl(cached)) baseUrl = cached;
     } catch (_) {}
     // Deep link applied last: the cached URL can never erase the QR code.
     _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
     unawaited(_refreshConfigInBackground());
-    if (!mounted || generation != _loadGeneration) return;
-    final controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(teal)
-      ..enableZoom(false)
-      ..setNavigationDelegate(NavigationDelegate(
-        onNavigationRequest: (req) {
-          // Exact-link allowlist: only the published Diwexan page loads
-          // inside the app. Allowlisted share/release links open in their
-          // own app; every other link (other muse.ai pages, data:,
-          // javascript:, file:, intent:, unknown hosts) is blocked.
-          if (isAllowedSiteUrl(req.url) || req.url == 'about:blank') {
-            return NavigationDecision.navigate;
-          }
-          if (isAllowedExternalUrl(req.url)) {
-            unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
-          }
-          return NavigationDecision.prevent;
-        },
-        onProgress: (p) {
-          if (!mounted || generation != _loadGeneration) return;
-          // Progress is not proof of load: never set _pageLoaded here, or
-          // a stalled/error page would suppress the offline fallback.
-          setState(() => _progress = p);
-        },
-        onPageFinished: (_) {
-          if (!mounted || generation != _loadGeneration) return;
-          if (_mainFrameError) return; // error page finishing: stay offline
-          _pageLoaded = true;
-          _pendingDeepLink = null; // invite delivered; later retries are plain
-          setState(() { _phase = _Phase.site; _progress = 100; });
-        },
-        onWebResourceError: (e) {
-          if (e.isForMainFrame == true &&
-              mounted &&
-              generation == _loadGeneration) {
-            _mainFrameError = true;
-            _pageLoaded = false;
-            setState(() => _phase = _Phase.offline);
-          }
-        },
-      ))
-      ..loadRequest(Uri.parse(_siteUrl));
-    // Android: hardware-accelerated WebView (manifest), DOM storage on by
-    // default, no tap needed for game sounds.
-    final platform = controller.platform;
-    if (platform is AndroidWebViewController) {
-      unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
-      unawaited(platform.setUseWideViewPort(true));
+    if (!mounted || generation != _loadGeneration) {
+      _starting = false;
+      return;
     }
-    setState(() { _controller = controller; _phase = _Phase.site; });
-    Timer(const Duration(seconds: 25), () {
+    // Reuse the one controller: a deep link or retry just loads the new
+    // URL into the existing WebView instead of leaking a new one.
+    await controller.loadRequest(Uri.parse(_siteUrl));
+    _starting = false;
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() => _phase = _Phase.site);
+    _loadTimeout = Timer(const Duration(seconds: 25), () {
       if (mounted &&
           generation == _loadGeneration &&
           !_pageLoaded &&
           _phase == _Phase.site) {
-        _mainFrameError = true;
-        setState(() => _phase = _Phase.offline);
+        _goOffline();
       }
     });
   }
@@ -303,21 +453,24 @@ class _SitePageState extends State<SitePage> {
         backgroundColor: teal,
         body: SafeArea(
           child: showSite
-              ? Stack(children: [
-                  WebViewWidget(controller: _controller!),
-                  if (_progress < 100)
-                    Positioned(
-                      top: 0, left: 0, right: 0,
-                      child: LinearProgressIndicator(
-                        value: _progress == 0 ? null : _progress / 100,
-                        minHeight: 3, color: gold, backgroundColor: teal,
+              ? Stack(
+                  children: [
+                    WebViewWidget(controller: _controller!),
+                    if (_progress < 100)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: LinearProgressIndicator(
+                          value: _progress == 0 ? null : _progress / 100,
+                          minHeight: 3,
+                          color: gold,
+                          backgroundColor: teal,
+                        ),
                       ),
-                    ),
-                ])
-              : _Fallback(
-                  loading: _phase == _Phase.loading,
-                  onRetry: _retry,
-                ),
+                  ],
+                )
+              : _Fallback(loading: _phase == _Phase.loading, onRetry: _retry),
         ),
       ),
     );
@@ -330,59 +483,84 @@ class _Fallback extends StatelessWidget {
   final VoidCallback onRetry;
   @override
   Widget build(BuildContext context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(children: [
-            const Spacer(),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: Image.asset('assets/icon/icon.png', width: 120, height: 120),
+    textDirection: TextDirection.rtl,
+    child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        children: [
+          const Spacer(),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: Image.asset('assets/icon/icon.png', width: 120, height: 120),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'دیوەخان',
+            style: TextStyle(
+              color: cream,
+              fontSize: 40,
+              fontWeight: FontWeight.bold,
             ),
-            const SizedBox(height: 20),
-            const Text('دیوەخان',
-                style: TextStyle(color: cream, fontSize: 40, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            const Text('شوێنی چا، هاوڕێ و یارییەکانی دیوەخان',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: gold, fontSize: 16)),
-            const SizedBox(height: 28),
-            if (loading)
-              const CircularProgressIndicator(color: gold)
-            else ...[
-              const Text('پەیوەندی بە ئینتەرنێتەوە نییە',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cream, fontSize: 18)),
-              const SizedBox(height: 8),
-              const Text('ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cream, fontSize: 14)),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: onRetry,
-                style: FilledButton.styleFrom(
-                  backgroundColor: gold,
-                  foregroundColor: teal,
-                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 14),
-                  textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'شوێنی چا، هاوڕێ و یارییەکانی دیوەخان',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: gold, fontSize: 16),
+          ),
+          const SizedBox(height: 28),
+          if (loading)
+            const CircularProgressIndicator(color: gold)
+          else ...[
+            const Text(
+              'پەیوەندی بە ئینتەرنێتەوە نییە',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: cream, fontSize: 18),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: cream, fontSize: 14),
+            ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: onRetry,
+              style: FilledButton.styleFrom(
+                backgroundColor: gold,
+                foregroundColor: teal,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 40,
+                  vertical: 14,
                 ),
-                child: const Text('دووبارە هەوڵ بدەرەوە'),
+                textStyle: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ],
-            const Spacer(),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-              decoration: BoxDecoration(
-                border: Border.all(color: gold),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: const Text('وەشانی تێست', style: TextStyle(color: gold, fontSize: 13)),
+              child: const Text('دووبارە هەوڵ بدەرەوە'),
             ),
-            const SizedBox(height: 10),
-            const Text('© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: cream, fontSize: 12)),
-          ]),
-        ),
-      );
+          ],
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            decoration: BoxDecoration(
+              border: Border.all(color: gold),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: const Text(
+              'وەشانی تێست',
+              style: TextStyle(color: gold, fontSize: 13),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            '© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: cream, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+  );
 }

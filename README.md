@@ -25,13 +25,26 @@ invite/QR links to the game site also offer the app when installed.
 
 ## Signing — read before publishing
 
-Test APKs are debug-signed. Before any public release, create ONE permanent
-release keystore, back it up safely, store it in GitHub Secrets
-(`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) and
-sign release builds with it. Changing the signing key later means users
-cannot install updates over the old app.
+The build is wired for ONE permanent release keystore; until it exists,
+APKs are debug-signed **test only** and must not be the public release.
+Changing the signing key later means users cannot install updates over
+the old app, so do this once and back the key up:
 
-Build: flutter build apk --debug (or GitHub Actions workflow android.yml)
+1. Create the keystore (keep the file and passwords somewhere safe,
+   never commit them — `.gitignore` blocks `*.jks`/`key.properties`):
+   `keytool -genkeypair -v -keystore diwexan-release.jks -alias diwexan -keyalg RSA -keysize 2048 -validity 10000`
+2. In GitHub repo Settings → Secrets and variables → Actions, add:
+   `KEYSTORE_BASE64` (output of `base64 -w0 diwexan-release.jks`),
+   `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`diwexan`), `KEY_PASSWORD`.
+3. The workflow decodes the keystore to a temp file and
+   `android/app/build.gradle.kts` signs `--release` with it
+   (locally, `android/key.properties` with `storeFile`, `storePassword`,
+   `keyAlias`, `keyPassword` does the same). Without the secrets the
+   build falls back to the debug key and the workflow log says so.
+
+Build: `flutter build apk --release` (or GitHub Actions workflow
+android.yml, which also runs analyze + tests and publishes the APK
+with its `.sha256`).
 
 ## Security
 
@@ -41,13 +54,23 @@ Build: flutter build apk --debug (or GitHub Actions workflow android.yml)
   so no fake login page can appear inside the app. External links are
   limited to WhatsApp/Telegram share and this repo's release page;
   everything else is blocked in both Dart and native Android code.
-- **Verify the APK:** every release publishes `diwexan-test.apk.sha256`
+- **Verify the APK:** the workflow publishes `diwexan-test.apk.sha256`
   next to the APK. Check it before installing:
-  `sha256sum -c diwexan-test.apk.sha256`. Only download Diwexan from
+  `sha256sum -c diwexan-test.apk.sha256`. A release without the
+  `.sha256` file predates the current workflow — prefer the newest
+  release. Only download Diwexan from
   https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest — copies
   from anywhere else are not ours and could contain anything.
 - **No secrets in this repo:** no API keys, passwords or signing keys are
   committed (`.gitignore` blocks keystores/`key.properties`/`.env*`); the
   only token used is GitHub Actions' own short-lived `github.token`.
-- The app asks for one permission only: INTERNET. No cleartext traffic,
-  no Android backup of app data.
+- Permissions: INTERNET plus ACCESS_NETWORK_STATE (normal permission,
+  no prompt; used only to auto-retry when the connection returns).
+  No cleartext traffic, no Android backup of app data. The WebView
+  gets no file access, no geolocation and no mixed content; note
+  `onNavigationRequest` allowlists main-frame navigation only, so
+  subresources of the one allowed page itself are not separately
+  allowlisted.
+- `material_ui` is Flutter's official Material library
+  (github.com/flutter/packages), successor to the deprecated
+  `package:flutter/material.dart`; it is pinned exactly in pubspec.

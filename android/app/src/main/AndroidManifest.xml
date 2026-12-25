@@ -29,7 +29,9 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Deep links: diwexan://join?code=XXXX and game invite links -->
+            <!-- Deep links: diwexan://join?code=XXXX / diwexan://join/XXXX only
+                 (host-as-code diwexan://XXXX is not supported: hosts are
+                 lowercased and would corrupt case-sensitive codes) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
