@@ -446,7 +446,9 @@ class _SitePageState extends State<SitePage> {
     _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
     unawaited(_refreshConfigInBackground());
     if (!mounted || generation != _loadGeneration) {
-      _starting = false;
+      // Generation guard: a superseded load must not clear a newer
+      // load's flag (same guard as the attemptLoad callback below).
+      if (generation == _loadGeneration) _starting = false;
       return;
     }
     // Reuse the one controller: a deep link or retry just loads the new
