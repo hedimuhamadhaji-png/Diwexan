@@ -570,7 +570,7 @@ class _Fallback extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە',
+              'ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدە',
               textAlign: TextAlign.center,
               style: TextStyle(color: cream, fontSize: 14),
             ),
@@ -589,7 +589,7 @@ class _Fallback extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              child: const Text('دووبارە هەوڵ بدەرەوە'),
+              child: const Text('دووبارە هەوڵ بدە'),
             ),
           ],
           const Spacer(),
@@ -600,7 +600,7 @@ class _Fallback extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
             ),
             child: const Text(
-              'وەشانی تێست',
+              'وەشانی تاقیکاری',
               style: TextStyle(color: gold, fontSize: 13),
             ),
           ),
