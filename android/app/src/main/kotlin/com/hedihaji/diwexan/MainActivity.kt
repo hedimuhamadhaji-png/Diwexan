@@ -31,10 +31,19 @@ class MainActivity : FlutterActivity() {
                         rawPath.split("/").any { it == "." || it == ".." }
                     val releases = "/hedimuhamadhaji-png/Diwexan/releases"
                     val path = uri?.path ?: ""
+                    // Share targets only at their exact share paths (same
+                    // as Dart) — not any page on those hosts.
+                    val sharePaths = mapOf(
+                        "wa.me" to setOf("", "/"),
+                        "api.whatsapp.com" to setOf("/send"),
+                        "t.me" to setOf("/share/url"),
+                        "telegram.me" to setOf("/share/url")
+                    )
                     val allowed = uri != null && uri.scheme == "https" &&
                         uri.userInfo.isNullOrEmpty() &&
-                        (uri.host in setOf("wa.me", "api.whatsapp.com", "t.me", "telegram.me") ||
-                            (uri.host == "github.com" && !encodedTrick &&
+                        (uri.port == -1 || uri.port == 443) && !encodedTrick &&
+                        (sharePaths[uri.host]?.contains(path) == true ||
+                            (uri.host == "github.com" &&
                                 (path == releases || path.startsWith("$releases/"))))
                     if (!allowed) { result.success(false) } else try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))

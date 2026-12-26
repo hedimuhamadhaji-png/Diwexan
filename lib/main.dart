@@ -62,68 +62,165 @@ bool hasEncodedPathTrick(String url) {
   return rawPath.split('/').any((seg) => seg == '.' || seg == '..');
 }
 
+/// True for about:blank and every other about: URL. The WebView's
+/// initial blank page is not the site: it must never count as loaded,
+/// as an error, or as a navigation the app approves.
+bool isAboutUrl(String? url) =>
+    url != null && Uri.tryParse(url.trim())?.scheme == 'about';
+
+/// Invite parameters that may ride in a URL, and only in strict
+/// room-code format. Everything else (redirect/next/url/… open-redirect
+/// parameters, admin flags, tracking junk) is dropped or rejected.
+const _inviteKeys = ['code', 'join', 'invite'];
+final _codePattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+const _redirectKeys = {
+  'next',
+  'redirect',
+  'redirect_uri',
+  'return',
+  'returnurl',
+  'return_url',
+  'url',
+  'continue',
+  'goto',
+  'target',
+  'dest',
+  'destination',
+  'callback',
+};
+
+/// Whitelisted invite parameters from [uri], each present at most once
+/// and matching the strict code format; anything else is dropped.
+Map<String, String> sanitizedInviteParams(Uri uri) {
+  final out = <String, String>{};
+  for (final key in _inviteKeys) {
+    final values = uri.queryParametersAll[key];
+    if (values != null &&
+        values.length == 1 &&
+        _codePattern.hasMatch(values.single)) {
+      out[key] = values.single;
+    }
+  }
+  return out;
+}
+
 bool isAllowedSiteUrl(String url) {
-  if (hasEncodedPathTrick(url)) return false;
+  // No whitespace/control/backslash tricks: browsers and WebView may
+  // strip or reinterpret them differently from Dart's parser.
+  if (url != url.trim() ||
+      url.contains(RegExp(r'[\s\\\x00-\x1f\x7f]')) ||
+      hasEncodedPathTrick(url)) {
+    return false;
+  }
   final uri = Uri.tryParse(url);
   if (uri == null) return false;
-  return uri.scheme == 'https' &&
-      uri.host == 'muse.ai' &&
-      uri.userInfo.isEmpty &&
-      (uri.port == 0 || uri.port == 443) &&
-      (uri.path == _sitePath || uri.path.startsWith('$_sitePath/'));
+  // Exact host only: lookalikes (evil.muse.ai, muse.ai.evil.example,
+  // muse.ai. with trailing dot, punycode/homographs), non-https
+  // schemes (javascript:/data:/file:/intent:), embedded credentials
+  // and non-standard ports are all rejected.
+  if (uri.scheme != 'https' ||
+      uri.host != 'muse.ai' ||
+      uri.userInfo.isNotEmpty ||
+      (uri.port != 0 && uri.port != 443) ||
+      !(uri.path == _sitePath || uri.path.startsWith('$_sitePath/'))) {
+    return false;
+  }
+  // No open-redirect parameters, and invite parameters only once each
+  // in strict code format (no param injection via a crafted link).
+  for (final entry in uri.queryParametersAll.entries) {
+    if (_redirectKeys.contains(entry.key.toLowerCase())) return false;
+    if (_inviteKeys.contains(entry.key) &&
+        (entry.value.length != 1 ||
+            !_codePattern.hasMatch(entry.value.single))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// External links that may leave the app (share targets + the official
 /// APK release page). Everything else is blocked, never opened: arbitrary
 /// intent/file/javascript/data links from web content are refused.
 bool isAllowedExternalUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
+  if (url != url.trim() || url.contains(RegExp(r'[\s\\\x00-\x1f\x7f]'))) {
     return false;
   }
-  if (const {
-    'wa.me',
-    'api.whatsapp.com',
-    't.me',
-    'telegram.me',
-  }.contains(uri.host)) {
-    return true;
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.userInfo.isNotEmpty ||
+      (uri.port != 0 && uri.port != 443) ||
+      hasEncodedPathTrick(url)) {
+    return false;
   }
+  // Share targets only, at their exact share paths — not any page on
+  // those hosts (a t.me/<channel> or wa.me/<number> link from web
+  // content must not open outside the app).
+  const sharePaths = {
+    'wa.me': {'', '/'},
+    'api.whatsapp.com': {'/send'},
+    't.me': {'/share/url'},
+    'telegram.me': {'/share/url'},
+  };
+  if (sharePaths[uri.host]?.contains(uri.path) ?? false) return true;
   // Path boundary: exactly .../releases or .../releases/<...> — never
   // .../releasesXYZ — and no encoded traversal tricks in the raw path.
   const releases = '/hedimuhamadhaji-png/Diwexan/releases';
   return uri.host == 'github.com' &&
-      !hasEncodedPathTrick(url) &&
       (uri.path == releases || uri.path.startsWith('$releases/'));
 }
-
-final _codePattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
 const gold = Color(0xFFD4AF37);
 const teal = Color(0xFF0B3B39);
 const cream = Color(0xFFF7EEDD);
 
+final _inviteFragment = RegExp(r'^invite=[A-Za-z0-9_-]{1,64}$');
+
+/// Rebuild an allowed site URL keeping only whitelisted, strictly
+/// formatted invite parameters and an invite fragment. A config file,
+/// cache or scanned QR link can therefore never smuggle redirect or
+/// other parameters into the page the app loads.
+String _sanitizeSiteUrl(String url) {
+  final uri = Uri.parse(url);
+  final q = sanitizedInviteParams(uri);
+  return uri
+      .replace(
+        queryParameters: q.isEmpty ? null : q,
+        fragment: _inviteFragment.hasMatch(uri.fragment) ? uri.fragment : null,
+      )
+      .toString();
+}
+
 /// Resolve the URL to load. The QR/invite deep link is applied LAST, on top
-/// of the cached/built-in site URL, so its code/query is never lost.
-/// An https invite link is used exactly as scanned (query + fragment kept).
+/// of the cached/built-in site URL, so its invite code is never lost.
+/// Only whitelisted invite parameters survive, in strict code format —
+/// from the base/config AND from the deep link alike.
 String resolveSiteUrl({required String baseUrl, String? deepLink}) {
-  // A tampered cache/config can never move the app off the exact site.
-  final safeBase = isAllowedSiteUrl(baseUrl) ? baseUrl : _builtInUrl;
-  if (deepLink == null || deepLink.isEmpty) return safeBase;
-  final uri = Uri.tryParse(deepLink);
+  // A tampered cache/config can never move the app off the exact site,
+  // and even a valid one only keeps sanitised invite parameters.
+  final safeBase = isAllowedSiteUrl(baseUrl)
+      ? _sanitizeSiteUrl(baseUrl)
+      : _builtInUrl;
+  if (deepLink == null || deepLink.isEmpty || deepLink.length > 2048) {
+    return safeBase;
+  }
+  final uri = Uri.tryParse(deepLink.trim());
   if (uri == null) return safeBase;
   if (uri.scheme == 'https') {
-    return isAllowedSiteUrl(deepLink) ? deepLink : safeBase;
+    // Scanned invite link: same exact page (subpaths included), but
+    // rebuilt with only sanitised invite parameters — never used
+    // verbatim, so ?next=https://evil.example cannot ride along.
+    return isAllowedSiteUrl(deepLink.trim())
+        ? _sanitizeSiteUrl(deepLink.trim())
+        : safeBase;
   }
-  if (uri.scheme != 'diwexan') return safeBase;
+  if (uri.scheme != 'diwexan' || uri.userInfo.isNotEmpty || uri.port != 0) {
+    return safeBase;
+  }
   final base = Uri.parse(safeBase);
   // Only invite codes may ride in from a deep link, sanitised; arbitrary
   // query parameters are dropped.
-  final q = Map<String, String>.from(base.queryParameters);
-  for (final key in const ['code', 'join', 'invite']) {
-    final value = uri.queryParameters[key];
-    if (value != null && _codePattern.hasMatch(value)) q[key] = value;
-  }
+  final q = sanitizedInviteParams(base)..addAll(sanitizedInviteParams(uri));
   // Only diwexan://join/XXXX and diwexan://join?code=XXXX are supported,
   // matching the manifest intent-filter (host 'join'). A host-as-code
   // form (diwexan://XXXX) is deliberately NOT supported: Android never
@@ -135,18 +232,120 @@ String resolveSiteUrl({required String baseUrl, String? deepLink}) {
       !q.containsKey('join') &&
       !q.containsKey('invite')) {
     final segments = uri.pathSegments.where((e) => e.isNotEmpty).toList();
-    if (segments.isNotEmpty && _codePattern.hasMatch(segments.last)) {
-      q['code'] = segments.last;
+    if (segments.length == 1 && _codePattern.hasMatch(segments.single)) {
+      q['code'] = segments.single;
     }
   }
   return base
       .replace(
         queryParameters: q.isEmpty ? null : q,
-        fragment: RegExp(r'^invite=[A-Za-z0-9_-]{1,64}$').hasMatch(uri.fragment)
-            ? uri.fragment
-            : null,
+        fragment: _inviteFragment.hasMatch(uri.fragment) ? uri.fragment : null,
       )
       .toString();
+}
+
+/// Same page for callback matching: scheme/host/path/query equal,
+/// fragment ignored (in-page anchors are not a new load).
+bool isSamePageUrl(String a, String b) {
+  final ua = Uri.tryParse(a);
+  final ub = Uri.tryParse(b);
+  if (ua == null || ub == null) return false;
+  return ua.scheme == ub.scheme &&
+      ua.host == ub.host &&
+      ua.path == ub.path &&
+      ua.query == ub.query;
+}
+
+/// Load-generation token guarding every WebView callback. Each load the
+/// app starts (launch, retry, deep link) and each allowed main-frame
+/// navigation the page itself makes begins a new generation; callbacks
+/// belonging to an older load — a late page-finished, progress tick or
+/// error from the page a retry/deep link just superseded — are stale
+/// and ignored instead of flipping the new load's state. about:blank
+/// callbacks are always ignored: the blank page is never the site.
+class LoadTracker {
+  int generation = 0;
+  String? expectedUrl;
+  int _startedGeneration = 0;
+  int _finishedGeneration = 0;
+  int _errorGeneration = 0;
+
+  /// A load is being prepared (e.g. cache read) but not yet issued:
+  /// every callback until [expect] is from the previous load.
+  int beginPending() {
+    expectedUrl = null;
+    return ++generation;
+  }
+
+  /// The load for the current generation is issued for [url].
+  void expect(String url) => expectedUrl = url;
+
+  int begin(String url) {
+    final gen = beginPending();
+    expect(url);
+    return gen;
+  }
+
+  bool get _startedCurrent => _startedGeneration == generation;
+
+  /// Main-frame navigation request for an allowed URL. Returns true
+  /// when it is a NEW load (page-initiated navigation) that begins a
+  /// fresh generation; false when it is the load we just issued.
+  bool adoptNavigation(String url) {
+    if (expectedUrl != null &&
+        isSamePageUrl(url, expectedUrl!) &&
+        !_startedCurrent) {
+      return false;
+    }
+    begin(url);
+    return true;
+  }
+
+  /// Page-started: only for the expected page, or (after that page
+  /// started) an allowed redirect target within the same generation.
+  bool acceptStarted(String url) {
+    if (isAboutUrl(url) || !isAllowedSiteUrl(url)) return false;
+    if (expectedUrl == null) return false;
+    if (!_startedCurrent && !isSamePageUrl(url, expectedUrl!)) return false;
+    _startedGeneration = generation;
+    expectedUrl = url;
+    return true;
+  }
+
+  /// Progress carries no URL, so it is only trusted once the current
+  /// generation's page has actually started, and never after that
+  /// generation finished or errored.
+  bool acceptProgress() =>
+      _startedCurrent &&
+      _finishedGeneration != generation &&
+      _errorGeneration != generation;
+
+  /// Page-finished: stale finishes (superseded load, about:blank,
+  /// duplicates, a finish after this generation already errored) are
+  /// ignored and must not mark the site loaded or clear an invite.
+  bool acceptFinished(String url) {
+    if (isAboutUrl(url) || !isAllowedSiteUrl(url)) return false;
+    if (_errorGeneration == generation || _finishedGeneration == generation) {
+      return false;
+    }
+    if (expectedUrl == null) return false;
+    if (!_startedCurrent && !isSamePageUrl(url, expectedUrl!)) return false;
+    _finishedGeneration = generation;
+    expectedUrl = url;
+    return true;
+  }
+
+  /// Whether an error for [url] (null when the platform gives none)
+  /// belongs to the current load. Checked without marking, so a
+  /// cancelled-navigation error we ignore cannot block a later finish.
+  bool isStaleError(String? url) {
+    if (isAboutUrl(url)) return true;
+    if (_startedCurrent) return false;
+    if (url == null || expectedUrl == null) return true;
+    return !isSamePageUrl(url, expectedUrl!);
+  }
+
+  void markError() => _errorGeneration = generation;
 }
 
 /// True when a main-frame resource error means "no usable connection"
@@ -301,7 +500,9 @@ class _SitePageState extends State<SitePage> {
   // onPageFinished (Android finishing its own error page) must NOT flip
   // the app back to the site phase.
   bool _mainFrameError = false;
-  int _loadGeneration = 0;
+  // Generation token: callbacks from a superseded load are stale and
+  // ignored (see LoadTracker).
+  final _loads = LoadTracker();
   bool _starting = false;
 
   _Phase _phase = _Phase.loading;
@@ -340,6 +541,7 @@ class _SitePageState extends State<SitePage> {
         }
       });
       _links.setMethodCallHandler((call) async {
+        if (!mounted) return;
         if (call.method == 'onLink' && call.arguments is String) {
           _pendingDeepLink = call.arguments as String;
           await _start();
@@ -350,7 +552,7 @@ class _SitePageState extends State<SitePage> {
           final link = await _links.invokeMethod<String>('initialLink');
           if (link != null && link.isNotEmpty) _pendingDeepLink = link;
         } catch (_) {}
-        await _start();
+        if (mounted) await _start();
       }();
     } else {
       _phase = _Phase.offline;
@@ -375,35 +577,55 @@ class _SitePageState extends State<SitePage> {
           onNavigationRequest: (req) {
             // Exact-link allowlist: only the published Diwexan page loads
             // inside the app. Allowlisted share/release links open in their
-            // own app; every other link (other muse.ai pages, data:,
-            // javascript:, file:, intent:, unknown hosts) is blocked.
-            if (isAllowedSiteUrl(req.url) || req.url == 'about:blank') {
-              if (req.isMainFrame && isAllowedSiteUrl(req.url)) {
+            // own app; every other link (other muse.ai pages, about:blank,
+            // data:, javascript:, file:, intent:, unknown hosts) is blocked.
+            if (isAllowedSiteUrl(req.url)) {
+              if (req.isMainFrame) {
                 _currentUrl = req.url;
+                // A page-initiated navigation is a new load generation,
+                // so the previous page's late callbacks become stale.
+                if (_loads.adoptNavigation(req.url)) {
+                  _mainFrameError = false;
+                  _pageLoaded = false;
+                  if (mounted) setState(() => _progress = 0);
+                  _armLoadTimeout(_loads.generation);
+                }
               }
               return NavigationDecision.navigate;
             }
-            if (isAllowedExternalUrl(req.url)) {
+            if (req.isMainFrame && isAllowedExternalUrl(req.url)) {
               unawaited(_links.invokeMethod('openExternal', {'url': req.url}));
             }
             return NavigationDecision.prevent;
           },
           onPageStarted: (url) {
-            if (isAllowedSiteUrl(url)) _currentUrl = url;
+            // Stale starts (superseded load) and about:blank never move
+            // the tracked URL or the load state.
+            if (_loads.acceptStarted(url)) _currentUrl = url;
           },
           onUrlChange: (change) {
             final url = change.url;
-            if (url != null && isAllowedSiteUrl(url)) _currentUrl = url;
+            if (url != null &&
+                !isAboutUrl(url) &&
+                isAllowedSiteUrl(url) &&
+                !_loads.isStaleError(url)) {
+              _currentUrl = url;
+            }
           },
           onProgress: (p) {
-            if (!mounted) return;
+            if (!mounted || !_loads.acceptProgress()) return;
             // Progress is not proof of load: never set _pageLoaded here, or
             // a stalled/error page would suppress the offline fallback.
             setState(() => _progress = p);
           },
           onPageFinished: (url) {
-            if (isAllowedSiteUrl(url)) _currentUrl = url;
-            if (!mounted || _mainFrameError) return;
+            // Stale/duplicate/about:blank finishes are ignored: they
+            // must not mark the new load loaded, clear its pending
+            // invite, or cancel its timeout.
+            if (!mounted || _mainFrameError || !_loads.acceptFinished(url)) {
+              return;
+            }
+            _currentUrl = url;
             _pageLoaded = true;
             _pendingDeepLink = null; // invite delivered; later retries plain
             _loadTimeout?.cancel();
@@ -416,12 +638,22 @@ class _SitePageState extends State<SitePage> {
             // Server answered with an error page: show the Kurdish retry
             // fallback, not the error page as if it were the site. The
             // invite reached the server, so clear it instead of looping.
-            if (!mounted || !isMainFrameHttpError(error, _currentUrl)) return;
+            // A stale load's HTTP error must not offline the new load.
+            final uri = error.request?.uri ?? error.response?.uri;
+            if (!mounted ||
+                _loads.isStaleError(uri?.toString()) ||
+                !isMainFrameHttpError(error, _currentUrl)) {
+              return;
+            }
             _pendingDeepLink = null;
             _goOffline();
           },
           onWebResourceError: (e) {
-            if (e.isForMainFrame != true || !mounted) return;
+            if (e.isForMainFrame != true ||
+                !mounted ||
+                _loads.isStaleError(e.url)) {
+              return;
+            }
             if (isNetworkError(e)) {
               // No connection: keep the pending invite for the retry.
               _goOffline();
@@ -440,7 +672,13 @@ class _SitePageState extends State<SitePage> {
       );
     // Android hardening: hardware-accelerated WebView (manifest), DOM
     // storage on by default, no tap needed for game sounds, and the
-    // page gets no file access, no geolocation and no mixed content.
+    // page gets no file access, no content-provider access, no
+    // geolocation and no mixed content. With file access off, the
+    // deprecated file-access-from-file-URLs / universal-access-from-
+    // file-URLs settings (not exposed by the plugin, off by default
+    // on modern Android) have nothing to act on: file:// and
+    // content:// URLs cannot be loaded by the page at all, and the
+    // navigation allowlist above blocks them as main-frame loads too.
     // Subresource loads themselves cannot be allowlisted by
     // onNavigationRequest (main frame only); these settings plus the
     // exact-page main-frame allowlist are the available tightening.
@@ -449,6 +687,7 @@ class _SitePageState extends State<SitePage> {
       unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
       unawaited(platform.setUseWideViewPort(true));
       unawaited(platform.setAllowFileAccess(false));
+      unawaited(platform.setAllowContentAccess(false));
       unawaited(platform.setGeolocationEnabled(false));
       unawaited(platform.setMixedContentMode(MixedContentMode.neverAllow));
     }
@@ -457,9 +696,24 @@ class _SitePageState extends State<SitePage> {
 
   void _goOffline() {
     _mainFrameError = true;
+    _loads.markError();
     _pageLoaded = false;
     _loadTimeout?.cancel();
     if (mounted) setState(() => _phase = _Phase.offline);
+  }
+
+  /// 25s load timeout for one generation only: a superseded load's
+  /// timer can never offline the load that replaced it.
+  void _armLoadTimeout(int generation) {
+    _loadTimeout?.cancel();
+    _loadTimeout = Timer(const Duration(seconds: 25), () {
+      if (mounted &&
+          generation == _loads.generation &&
+          !_pageLoaded &&
+          _phase == _Phase.site) {
+        _goOffline();
+      }
+    });
   }
 
   Future<String> _fetchConfigUrl() async {
@@ -513,8 +767,10 @@ class _SitePageState extends State<SitePage> {
 
   Future<void> _start() async {
     final controller = _controller;
-    if (controller == null) return;
-    final generation = ++_loadGeneration;
+    if (controller == null || !mounted) return;
+    // New generation before any await: callbacks from the previous
+    // load are stale from this moment, even during the cache read.
+    final generation = _loads.beginPending();
     _starting = true;
     _mainFrameError = false;
     _pageLoaded = false;
@@ -529,11 +785,12 @@ class _SitePageState extends State<SitePage> {
     // Deep link applied last: the cached URL can never erase the QR code.
     _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
     _currentUrl = _siteUrl;
+    if (generation == _loads.generation) _loads.expect(_siteUrl);
     unawaited(_refreshConfigInBackground());
-    if (!mounted || generation != _loadGeneration) {
+    if (!mounted || generation != _loads.generation) {
       // Generation guard: a superseded load must not clear a newer
       // load's flag (same guard as the attemptLoad callback below).
-      if (generation == _loadGeneration) _starting = false;
+      if (generation == _loads.generation) _starting = false;
       return;
     }
     // Reuse the one controller: a deep link or retry just loads the new
@@ -544,10 +801,10 @@ class _SitePageState extends State<SitePage> {
     final accepted = await attemptLoad(
       () => controller.loadRequest(Uri.parse(_siteUrl)),
       (v) {
-        if (generation == _loadGeneration) _starting = v;
+        if (generation == _loads.generation) _starting = v;
       },
     );
-    if (!mounted || generation != _loadGeneration) return;
+    if (!mounted || generation != _loads.generation) return;
     if (!accepted) {
       // Platform refused the load: Kurdish retry fallback instead of
       // a blank site phase. Pending invite kept for the retry.
@@ -555,14 +812,7 @@ class _SitePageState extends State<SitePage> {
       return;
     }
     setState(() => _phase = _Phase.site);
-    _loadTimeout = Timer(const Duration(seconds: 25), () {
-      if (mounted &&
-          generation == _loadGeneration &&
-          !_pageLoaded &&
-          _phase == _Phase.site) {
-        _goOffline();
-      }
-    });
+    _armLoadTimeout(generation);
   }
 
   Future<void> _retry() async {
@@ -580,8 +830,8 @@ class _SitePageState extends State<SitePage> {
         if (didPop) return;
         final c = _controller;
         if (showSite && c != null && await c.canGoBack()) {
-          await c.goBack();
-        } else {
+          if (mounted) await c.goBack();
+        } else if (mounted) {
           await SystemNavigator.pop();
         }
       },

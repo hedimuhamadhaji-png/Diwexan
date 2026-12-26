@@ -10,6 +10,7 @@ void main() {
   resolveSiteUrlTests();
   allowlistTests();
   errorHandlingTests();
+  staleCallbackTests();
   testWidgets('fallback shows Diwexan name and copyright, no native games', (
     tester,
   ) async {
@@ -317,6 +318,103 @@ void errorHandlingTests() {
     expect(
       cacheFileIn(Directory('/data/app')).path,
       '/data/app/diwexan_url.txt',
+    );
+  });
+}
+
+void staleCallbackTests() {
+  const base =
+      'https://muse.ai/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew';
+  test('stale callbacks from a superseded load are ignored', () {
+    final loads = LoadTracker();
+    loads.begin('$base?code=OLD1');
+    expect(loads.acceptStarted('$base?code=OLD1'), isTrue);
+    expect(loads.acceptProgress(), isTrue);
+    // Retry/deep link supersedes it before it finishes.
+    loads.beginPending();
+    expect(loads.acceptProgress(), isFalse);
+    expect(loads.acceptFinished('$base?code=OLD1'), isFalse);
+    expect(loads.isStaleError('$base?code=OLD1'), isTrue);
+    expect(loads.isStaleError(null), isTrue);
+    loads.expect('$base?code=NEW2');
+    // Late callbacks from the old load still do not touch the new one.
+    expect(loads.acceptStarted('$base?code=OLD1'), isFalse);
+    expect(loads.acceptFinished('$base?code=OLD1'), isFalse);
+    expect(loads.acceptProgress(), isFalse);
+    expect(loads.isStaleError('$base?code=OLD1'), isTrue);
+    // The new load's own callbacks are accepted, exactly once.
+    expect(loads.acceptStarted('$base?code=NEW2'), isTrue);
+    expect(loads.acceptProgress(), isTrue);
+    expect(loads.acceptFinished('$base?code=NEW2'), isTrue);
+    expect(loads.acceptFinished('$base?code=NEW2'), isFalse);
+    expect(loads.acceptProgress(), isFalse);
+  });
+  test('about:blank is never a page, a finish or an error', () {
+    final loads = LoadTracker();
+    loads.begin(base);
+    expect(isAboutUrl('about:blank'), isTrue);
+    expect(isAboutUrl('about:srcdoc'), isTrue);
+    expect(isAllowedSiteUrl('about:blank'), isFalse);
+    expect(loads.acceptStarted('about:blank'), isFalse);
+    expect(loads.acceptFinished('about:blank'), isFalse);
+    expect(loads.isStaleError('about:blank'), isTrue);
+    expect(loads.acceptStarted(base), isTrue);
+    expect(loads.acceptFinished(base), isTrue);
+  });
+  test('page navigation adopts a new generation; error blocks finish', () {
+    final loads = LoadTracker();
+    loads.begin(base);
+    expect(loads.adoptNavigation(base), isFalse); // the load we issued
+    loads.acceptStarted(base);
+    loads.acceptFinished(base);
+    expect(loads.adoptNavigation('$base/room/AB12'), isTrue);
+    expect(loads.acceptStarted('$base/room/AB12'), isTrue);
+    expect(loads.isStaleError('$base/room/AB12'), isFalse);
+    loads.markError();
+    expect(loads.acceptFinished('$base/room/AB12'), isFalse);
+    expect(loads.acceptProgress(), isFalse);
+  });
+  test('lookalike hosts and dangerous schemes are rejected', () {
+    expect(isAllowedSiteUrl(base.replaceFirst('muse.ai', 'muse.ai.')), isFalse);
+    expect(
+      isAllowedSiteUrl(base.replaceFirst('muse.ai', 'muse.ai.evil.example')),
+      isFalse,
+    );
+    expect(isAllowedSiteUrl(base.replaceFirst('https', 'file')), isFalse);
+    expect(isAllowedSiteUrl('content://com.example/1'), isFalse);
+    expect(isAllowedSiteUrl('$base?next=https://evil.example'), isFalse);
+    expect(isAllowedSiteUrl('$base?code=AB12&code=EVIL'), isFalse);
+    expect(isAllowedSiteUrl('$base?code=../etc'), isFalse);
+    expect(isAllowedExternalUrl('https://t.me/somechannel'), isFalse);
+    expect(isAllowedExternalUrl('https://wa.me/123456'), isFalse);
+    expect(
+      isAllowedExternalUrl('https://api.whatsapp.com/send?text=hi'),
+      isTrue,
+    );
+    expect(isAllowedExternalUrl('javascript:alert(1)'), isFalse);
+    expect(isAllowedExternalUrl('data:text/html,hi'), isFalse);
+  });
+  test('https invite link is sanitised, never used verbatim', () {
+    final url = resolveSiteUrl(
+      baseUrl: base,
+      deepLink: '$base?code=AB12&next=https://evil.example&admin=1',
+    );
+    // next= makes the link itself untrusted: fall back to the safe base.
+    expect(url, base);
+    final clean = resolveSiteUrl(
+      baseUrl: '$base?code=AB12&tracking=xyz#section',
+      deepLink: '$base?join=CD34&utm_source=x#invite=CD34',
+    );
+    expect(Uri.parse(clean).queryParameters, {'join': 'CD34'});
+    expect(Uri.parse(clean).fragment, 'invite=CD34');
+    final dup = resolveSiteUrl(
+      baseUrl: base,
+      deepLink: 'diwexan://join?code=AB12&code=EVIL',
+    );
+    expect(Uri.parse(dup).queryParameters.containsKey('code'), isFalse);
+    expect(
+      resolveSiteUrl(baseUrl: base, deepLink: 'diwexan://join/evil/AB12'),
+      base,
     );
   });
 }
