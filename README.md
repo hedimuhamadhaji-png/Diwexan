@@ -92,3 +92,6 @@ then `flutter build apk --release`.
 - `material_ui` is Flutter's official Material library
   (github.com/flutter/packages), successor to the deprecated
   `package:flutter/material.dart`; it is pinned exactly in pubspec.
+
+
+> Signing: permanent release keystore secrets added 26 December 2026; CI release builds are signed with the permanent key and publish a .sha256 checksum.
