@@ -130,9 +130,18 @@ bool isNetworkError(WebResourceError error) {
     WebResourceErrorType.timeout ||
     WebResourceErrorType.io ||
     WebResourceErrorType.failedSslHandshake ||
-    WebResourceErrorType.tooManyRequests ||
-    WebResourceErrorType.unknown ||
-    null => true,
+    WebResourceErrorType.tooManyRequests => true,
+    // Unknown/untyped errors are only "network" when the description
+    // actually names a network failure; a renderer glitch must not
+    // masquerade as offline (it still gets the retry fallback via the
+    // non-network path, which also drops a broken pending invite).
+    WebResourceErrorType.unknown || null =>
+      description.contains('ERR_NAME_NOT_RESOLVED') ||
+      description.contains('ERR_CONNECTION') ||
+      description.contains('ERR_INTERNET_DISCONNECTED') ||
+      description.contains('ERR_TIMED_OUT') ||
+      description.contains('ERR_NETWORK') ||
+      description.contains('ERR_ADDRESS_UNREACHABLE'),
     _ => false,
   };
 }
@@ -150,9 +159,36 @@ bool isMainFrameHttpError(HttpResponseError error, String siteUrl) {
       uri.path == Uri.parse(siteUrl).path;
 }
 
-/// True when connectivity results say some network is available again.
-bool hasNetwork(List<ConnectivityResult> results) =>
-    results.any((r) => r != ConnectivityResult.none);
+/// True when connectivity results say a real internet-capable network
+/// is available again. Bluetooth/VPN/other alone do not count: a VPN
+/// result accompanies its underlying wifi/mobile/ethernet result, and
+/// counting it alone would auto-retry into a still-dead connection.
+bool hasNetwork(List<ConnectivityResult> results) => results.any(
+  (r) =>
+      r == ConnectivityResult.wifi ||
+      r == ConnectivityResult.mobile ||
+      r == ConnectivityResult.ethernet,
+);
+
+/// Runs [load], reporting the starting state through [setStarting].
+/// The flag is always reset in a finally, even when [load] throws
+/// (platform-channel failure), so connectivity auto-retry can never be
+/// disabled permanently by a stuck "starting" flag. Returns whether
+/// the load was accepted.
+Future<bool> attemptLoad(
+  Future<void> Function() load,
+  void Function(bool) setStarting,
+) async {
+  setStarting(true);
+  try {
+    await load();
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    setStarting(false);
+  }
+}
 
 /// The cached site-URL file inside the app support directory (private to
 /// the app, not cleared like the system temp directory).
@@ -415,9 +451,22 @@ class _SitePageState extends State<SitePage> {
     }
     // Reuse the one controller: a deep link or retry just loads the new
     // URL into the existing WebView instead of leaking a new one.
-    await controller.loadRequest(Uri.parse(_siteUrl));
-    _starting = false;
+    // attemptLoad resets _starting in a finally even if loadRequest
+    // throws, so auto-retry is never stuck off; the generation guard
+    // stops a superseded load clearing a newer load's flag.
+    final accepted = await attemptLoad(
+      () => controller.loadRequest(Uri.parse(_siteUrl)),
+      (v) {
+        if (generation == _loadGeneration) _starting = v;
+      },
+    );
     if (!mounted || generation != _loadGeneration) return;
+    if (!accepted) {
+      // Platform refused the load: Kurdish retry fallback instead of
+      // a blank site phase. Pending invite kept for the retry.
+      _goOffline();
+      return;
+    }
     setState(() => _phase = _Phase.site);
     _loadTimeout = Timer(const Duration(seconds: 25), () {
       if (mounted &&

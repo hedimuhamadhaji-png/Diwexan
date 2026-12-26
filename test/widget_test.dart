@@ -178,8 +178,60 @@ void errorHandlingTests() {
       isFalse,
     );
   });
+  test('unknown error type is network only with a network description', () {
+    WebResourceError err(WebResourceErrorType? t, String d) => WebResourceError(
+      errorCode: -1,
+      description: d,
+      errorType: t,
+      isForMainFrame: true,
+    );
+    expect(
+      isNetworkError(err(WebResourceErrorType.unknown, 'renderer crashed')),
+      isFalse,
+    );
+    expect(isNetworkError(err(null, 'something odd')), isFalse);
+    expect(
+      isNetworkError(
+        err(WebResourceErrorType.unknown, 'net::ERR_NAME_NOT_RESOLVED'),
+      ),
+      isTrue,
+    );
+    expect(
+      isNetworkError(err(null, 'net::ERR_INTERNET_DISCONNECTED')),
+      isTrue,
+    );
+  });
+  test('attemptLoad always resets starting flag, even on throw', () async {
+    final flags = <bool>[];
+    expect(await attemptLoad(() async {}, flags.add), isTrue);
+    expect(flags, [true, false]);
+    flags.clear();
+    expect(
+      await attemptLoad(() async => throw StateError('channel'), flags.add),
+      isFalse,
+    );
+    // Regression: _starting must not stick true after a throwing
+    // loadRequest, or connectivity auto-retry stays disabled.
+    expect(flags, [true, false]);
+  });
+  test('site sub-path allowed, sibling paths rejected', () {
+    expect(isAllowedSiteUrl('$base/room/AB12'), isTrue);
+    expect(isAllowedSiteUrl('${base}extra'), isFalse);
+    expect(
+      resolveSiteUrl(baseUrl: base, deepLink: '$base/room?code=AB12'),
+      '$base/room?code=AB12',
+    );
+  });
   test('connectivity and cache file helpers', () {
     expect(hasNetwork([ConnectivityResult.none]), isFalse);
+    expect(hasNetwork([ConnectivityResult.bluetooth]), isFalse);
+    expect(hasNetwork([ConnectivityResult.vpn]), isFalse);
+    expect(hasNetwork([ConnectivityResult.other]), isFalse);
+    expect(
+      hasNetwork([ConnectivityResult.vpn, ConnectivityResult.mobile]),
+      isTrue,
+    );
+    expect(hasNetwork([ConnectivityResult.ethernet]), isTrue);
     expect(
       hasNetwork([ConnectivityResult.none, ConnectivityResult.wifi]),
       isTrue,

@@ -36,15 +36,31 @@ the old app, so do this once and back the key up:
 2. In GitHub repo Settings → Secrets and variables → Actions, add:
    `KEYSTORE_BASE64` (output of `base64 -w0 diwexan-release.jks`),
    `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`diwexan`), `KEY_PASSWORD`.
-3. The workflow decodes the keystore to a temp file and
+3. Paste the prepared workflow over `.github/workflows/android.yml`
+   (the prepared file is kept with the project sources; the workflow
+   currently checked into this repo is the older one — see below).
+   The prepared workflow decodes the keystore to a temp file and
    `android/app/build.gradle.kts` signs `--release` with it
    (locally, `android/key.properties` with `storeFile`, `storePassword`,
    `keyAlias`, `keyPassword` does the same). Without the secrets the
    build falls back to the debug key and the workflow log says so.
 
-Build: `flutter build apk --release` (or GitHub Actions workflow
-android.yml, which also runs analyze + tests and publishes the APK
-with its `.sha256`).
+**Current workflow state (honest):** the `android.yml` checked into
+this repo today still builds a **debug** APK (`flutter build apk
+--debug`) and publishes it **without** a `.sha256` file. The prepared
+replacement workflow runs analyze + tests, builds `--release` (signed
+with the keystore secrets above when present, debug fallback with a
+loud log warning when not), and publishes the APK with its `.sha256`.
+Until that prepared file is pasted in and the secrets are added,
+every CI release — including test-15 — is a debug-signed test build
+with no checksum file. Do not announce a public release before the
+first pasted-workflow run is verified to produce the release-signed
+APK + `.sha256`.
+
+Build locally: `sh tool/restore.sh` once after cloning (restores the
+Gradle wrapper jar, icons and fonts stored as base64 under
+`ci-assets/`, because the push tooling for this repo is UTF-8 only),
+then `flutter build apk --release`.
 
 ## Security
 
@@ -54,11 +70,13 @@ with its `.sha256`).
   so no fake login page can appear inside the app. External links are
   limited to WhatsApp/Telegram share and this repo's release page;
   everything else is blocked in both Dart and native Android code.
-- **Verify the APK:** the workflow publishes `diwexan-test.apk.sha256`
-  next to the APK. Check it before installing:
-  `sha256sum -c diwexan-test.apk.sha256`. A release without the
-  `.sha256` file predates the current workflow — prefer the newest
-  release. Only download Diwexan from
+- **Verify the APK:** once the prepared workflow is pasted in (see
+  Signing above), it publishes `diwexan-test.apk.sha256` next to the
+  APK; check it before installing:
+  `sha256sum -c diwexan-test.apk.sha256`. Releases published by the
+  workflow currently in this repo have **no** `.sha256` file yet —
+  that starts with the first pasted-workflow run. Only download
+  Diwexan from
   https://github.com/hedimuhamadhaji-png/Diwexan/releases/latest — copies
   from anywhere else are not ours and could contain anything.
 - **No secrets in this repo:** no API keys, passwords or signing keys are
