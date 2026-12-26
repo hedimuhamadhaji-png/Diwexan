@@ -66,26 +66,31 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/diwexan-release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/diwexan-release.jks" >> "$GITHUB_ENV"
           echo "Release signing: permanent keystore from secrets."
-      - name: Build release APK
+      - name: Build release APK and AAB
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+          flutter build appbundle --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
-          name: diwexan-test-apk
+          name: diwexan-android
           path: |
             build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
       - name: Publish test APK as release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk diwexan-test.apk
+          cp build/app/outputs/bundle/release/app-release.aab diwexan.aab
           # Verify the APK signature (and print the certificate) before
           # anything is published; a bad signature stops the release.
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs diwexan-test.apk
           sha256sum diwexan-test.apk > diwexan-test.apk.sha256
+          sha256sum diwexan.aab > diwexan.aab.sha256
           cat diwexan-test.apk.sha256
-          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."
+          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 diwexan.aab diwexan.aab.sha256 --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."
