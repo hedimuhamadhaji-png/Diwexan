@@ -1,0 +1,91 @@
+# Diwexan Android CI workflow.
+# Muse cannot push .github/workflows/ (no workflows permission), so
+# HeDi pastes this whole file over .github/workflows/android.yml in
+# GitHub whenever it changes. The identical copy kept for pasting is
+# docs/android-workflow.yml in this repo.
+name: Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decode binary assets
+        run: |
+          find ci-assets -name '*.b64' | while read f; do
+            out="${f#ci-assets/}"; out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+          done
+          chmod +x android/gradlew
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      # Permanent release signing from GitHub Secrets (see README
+      # 'Signing'). FAIL CLOSED: if any KEYSTORE_* secret is missing or
+      # rotated away, this job stops here — it must never publish a
+      # debug-signed APK. (The Gradle release guard enforces the same
+      # rule inside the build as a second line of defence.)
+      - name: Require release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing release signing secret(s):$missing — refusing to build/publish a debug-signed APK. Restore the secrets (README 'Signing') and re-run."
+            exit 1
+          fi
+          echo "Release signing secrets present."
+      # The keystore is decoded to a temp file outside the repo and
+      # never committed.
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/diwexan-release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/diwexan-release.jks" >> "$GITHUB_ENV"
+          echo "Release signing: permanent keystore from secrets."
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diwexan-test-apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+      - name: Publish test APK as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk diwexan-test.apk
+          # Verify the APK signature (and print the certificate) before
+          # anything is published; a bad signature stops the release.
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs diwexan-test.apk
+          sha256sum diwexan-test.apk > diwexan-test.apk.sha256
+          cat diwexan-test.apk.sha256
+          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."

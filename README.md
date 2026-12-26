@@ -3,7 +3,7 @@
 Kurdish tea-house board games by Hedi Haji.
 © 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون
 
-**Status: private test («وەشانی تێست»), not a public launch.**
+**Status: private test («وەشانی تاقیکاری»), not a public launch.**
 
 The Android app is a full-screen shell around the published Diwexan website,
 so the app and the website are exactly the same game. Online multiplayer,
@@ -23,6 +23,12 @@ Package: com.hedihaji.diwexan
 Deep links: `diwexan://join?code=XXXX` opens the app at that table;
 invite/QR links to the game site also offer the app when installed.
 
+Site URL config, honestly: launch loads the built-in/cached URL at
+once and refreshes `app-config.json` in the background for the next
+launch. The exact-link allowlist pins scheme/host/path, so the config
+can only ever supply the SAME published page (query/fragment variant)
+— it cannot move the app to a new published page; that needs a new APK.
+
 ## Signing — read before publishing
 
 The build is wired for ONE permanent release keystore; until it exists,
@@ -40,8 +46,13 @@ the old app, so do this once and back the key up:
    keystore from the secrets to a temp file and
    `android/app/build.gradle.kts` signs `--release` with it
    (locally, `android/key.properties` with `storeFile`, `storePassword`,
-   `keyAlias`, `keyPassword` does the same). Without the secrets the
-   build falls back to the debug key and the workflow log says so.
+   `keyAlias`, `keyPassword` does the same). **Fail closed:** without
+   the full keystore configuration a release build now FAILS (Gradle
+   guard in `android/app/build.gradle.kts`, plus a secret-presence
+   check in the updated workflow kept at `docs/android-workflow.yml`)
+   instead of silently publishing a debug-signed APK. Only an explicit
+   local `ALLOW_DEBUG_RELEASE_SIGNING=true` opt-in allows a debug-signed
+   test build; CI never sets it.
 
 **Current state (26 December 2026):** the workflow is pasted in, the
 four `KEYSTORE_*` secrets are added, and CI runs analyze + tests,

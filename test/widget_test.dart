@@ -20,8 +20,8 @@ void main() {
     await tester.pump();
     expect(find.text('دیوەخان'), findsOneWidget);
     expect(find.textContaining('هێدی حاجی'), findsOneWidget);
-    expect(find.textContaining('وەشانی تێست'), findsOneWidget);
-    expect(find.text('دووبارە هەوڵ بدەرەوە'), findsOneWidget);
+    expect(find.textContaining('وەشانی تاقیکاری'), findsOneWidget);
+    expect(find.text('دووبارە هەوڵ بدە'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
@@ -111,6 +111,31 @@ void allowlistTests() {
       isTrue,
     );
     expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases',
+      ),
+      isTrue,
+    );
+    // Path boundary: releasesXYZ / releases-evil are NOT the releases page.
+    expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releasesXYZ',
+      ),
+      isFalse,
+    );
+    expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases-evil',
+      ),
+      isFalse,
+    );
+    expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases/%2e%2e/issues',
+      ),
+      isFalse,
+    );
+    expect(
       isAllowedExternalUrl('https://github.com/someone-else/evil'),
       isFalse,
     );
@@ -196,10 +221,7 @@ void errorHandlingTests() {
       ),
       isTrue,
     );
-    expect(
-      isNetworkError(err(null, 'net::ERR_INTERNET_DISCONNECTED')),
-      isTrue,
-    );
+    expect(isNetworkError(err(null, 'net::ERR_INTERNET_DISCONNECTED')), isTrue);
   });
   test('attemptLoad always resets starting flag, even on throw', () async {
     final flags = <bool>[];
@@ -221,6 +243,62 @@ void errorHandlingTests() {
       resolveSiteUrl(baseUrl: base, deepLink: '$base/room?code=AB12'),
       '$base/room?code=AB12',
     );
+  });
+  test('encoded dot-segment traversal is rejected', () {
+    // Dart Uri normalises %2e%2e away, but WebView/server may not agree;
+    // the raw path is checked, so every encoded form is refused.
+    expect(isAllowedSiteUrl('$base/%2e%2e\\other'), isFalse);
+    expect(isAllowedSiteUrl('$base/room/%2E%2E/%2e%2e/evil'), isFalse);
+    expect(isAllowedSiteUrl('$base/.%2e/other'), isFalse);
+    expect(isAllowedSiteUrl('$base/%2e/other'), isFalse);
+    expect(isAllowedSiteUrl('$base/..%2fother'), isFalse);
+    expect(isAllowedSiteUrl('$base/%2e%2e\\other'), isFalse);
+    expect(isAllowedSiteUrl('$base/%252e%252e/other'), isFalse);
+    expect(isAllowedSiteUrl('$base/room/../other'), isFalse);
+    expect(isAllowedSiteUrl('$base/./room'), isFalse);
+    expect(hasEncodedPathTrick('$base/room/AB12'), isFalse);
+    expect(hasEncodedPathTrick('$base?code=AB12'), isFalse);
+    // A deep link trying it falls back to the safe base page.
+    expect(resolveSiteUrl(baseUrl: base, deepLink: '$base/%2e%2e/login'), base);
+  });
+  test('HTTP error on tracked allowed subpath shows fallback', () {
+    HttpResponseError http(String uri, int status) => HttpResponseError(
+      request: WebResourceRequest(uri: Uri.parse(uri)),
+      response: WebResourceResponse(uri: Uri.parse(uri), statusCode: status),
+    );
+    // _currentUrl tracks subpath navigations (onPageStarted/onUrlChange),
+    // so the comparison is against the subpath actually being loaded.
+    expect(
+      isMainFrameHttpError(http('$base/room/AB12', 500), '$base/room/AB12'),
+      isTrue,
+    );
+    expect(
+      isMainFrameHttpError(http('$base/room/AB12', 404), '$base/room/AB12'),
+      isTrue,
+    );
+    // A different page's error is not the current page's error.
+    expect(isMainFrameHttpError(http('$base/room/AB12', 500), base), isFalse);
+  });
+  test('config body reader enforces its size cap', () async {
+    expect(
+      await readCappedBody(
+        Stream.fromIterable([
+          [104, 105],
+        ]),
+      ),
+      'hi',
+    );
+    expect(
+      await readCappedBody(
+        Stream.fromIterable([
+          [1, 2, 3],
+          [4, 5, 6],
+        ]),
+        maxBytes: 4,
+      ),
+      isNull,
+    );
+    expect(await readCappedBody(const Stream.empty()), '');
   });
   test('connectivity and cache file helpers', () {
     expect(hasNetwork([ConnectivityResult.none]), isFalse);

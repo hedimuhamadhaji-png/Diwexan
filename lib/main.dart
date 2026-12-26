@@ -11,8 +11,12 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 /// Diwexan Test — the app IS the website.
 /// Full-screen WebView loading the published Diwexan site exactly as-is.
-/// The site URL is read at launch from app-config.json in the GitHub repo,
-/// so publishing the site (or syncing a new version) needs no new APK.
+/// Launch loads the built-in/cached URL immediately; app-config.json in
+/// the GitHub repo is refreshed in the background for the NEXT launch.
+/// Honest limit: the exact-link allowlist below pins scheme/host/path,
+/// so the config can only ever supply the SAME published page (e.g. a
+/// query/fragment variant) — it cannot move the app to a new published
+/// page. Changing the page itself needs a new APK with a new allowlist.
 /// A bundled offline fallback (icon, name, copyright, retry) shows when
 /// there is no connection or the site is not published yet.
 const _configUrl =
@@ -30,7 +34,36 @@ const _builtInUrl = String.fromEnvironment(
 const _sitePath =
     '/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew';
 
+/// True when the RAW path (before Uri normalisation, which silently
+/// resolves %2e%2e away) contains an encoded dot/slash/backslash or a
+/// literal dot segment. Android WebView / the server may decode these
+/// differently from Dart, so any of them is rejected outright: the one
+/// allowed page and its invite subpaths never need them.
+bool hasEncodedPathTrick(String url) {
+  final schemeEnd = url.indexOf('://');
+  if (schemeEnd < 0) return true;
+  final rest = url.substring(schemeEnd + 3);
+  final slash = rest.indexOf('/');
+  if (slash < 0) return false;
+  final rawPath = rest
+      .substring(slash)
+      .split('?')
+      .first
+      .split('#')
+      .first
+      .toLowerCase();
+  if (rawPath.contains('%2e') || // encoded dot, incl. %2e%2e traversal
+      rawPath.contains('%252e') || // double-encoded dot
+      rawPath.contains('%2f') || // encoded slash inside a segment
+      rawPath.contains('%5c') || // encoded backslash
+      rawPath.contains(r'\')) {
+    return true;
+  }
+  return rawPath.split('/').any((seg) => seg == '.' || seg == '..');
+}
+
 bool isAllowedSiteUrl(String url) {
+  if (hasEncodedPathTrick(url)) return false;
   final uri = Uri.tryParse(url);
   if (uri == null) return false;
   return uri.scheme == 'https' &&
@@ -56,8 +89,12 @@ bool isAllowedExternalUrl(String url) {
   }.contains(uri.host)) {
     return true;
   }
+  // Path boundary: exactly .../releases or .../releases/<...> — never
+  // .../releasesXYZ — and no encoded traversal tricks in the raw path.
+  const releases = '/hedimuhamadhaji-png/Diwexan/releases';
   return uri.host == 'github.com' &&
-      uri.path.startsWith('/hedimuhamadhaji-png/Diwexan/releases');
+      !hasEncodedPathTrick(url) &&
+      (uri.path == releases || uri.path.startsWith('$releases/'));
 }
 
 final _codePattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
@@ -137,11 +174,11 @@ bool isNetworkError(WebResourceError error) {
     // non-network path, which also drops a broken pending invite).
     WebResourceErrorType.unknown || null =>
       description.contains('ERR_NAME_NOT_RESOLVED') ||
-      description.contains('ERR_CONNECTION') ||
-      description.contains('ERR_INTERNET_DISCONNECTED') ||
-      description.contains('ERR_TIMED_OUT') ||
-      description.contains('ERR_NETWORK') ||
-      description.contains('ERR_ADDRESS_UNREACHABLE'),
+          description.contains('ERR_CONNECTION') ||
+          description.contains('ERR_INTERNET_DISCONNECTED') ||
+          description.contains('ERR_TIMED_OUT') ||
+          description.contains('ERR_NETWORK') ||
+          description.contains('ERR_ADDRESS_UNREACHABLE'),
     _ => false,
   };
 }
@@ -188,6 +225,22 @@ Future<bool> attemptLoad(
   } finally {
     setStarting(false);
   }
+}
+
+/// Read a response body with a hard size cap: returns null as soon as
+/// more than [maxBytes] arrive, so a hostile or broken config endpoint
+/// cannot stream forever into memory. The caller adds the timeout and
+/// force-closes the client in a finally, so the socket always dies.
+Future<String?> readCappedBody(
+  Stream<List<int>> body, {
+  int maxBytes = 16 * 1024,
+}) async {
+  final bytes = <int>[];
+  await for (final chunk in body) {
+    bytes.addAll(chunk);
+    if (bytes.length > maxBytes) return null;
+  }
+  return utf8.decode(bytes);
 }
 
 /// The cached site-URL file inside the app support directory (private to
@@ -261,6 +314,13 @@ class _SitePageState extends State<SitePage> {
   Timer? _loadTimeout;
   Future<File>? _cacheFileFuture;
   String _siteUrl = _builtInUrl;
+  // The allowed URL the WebView is currently on (initial/deep-link load
+  // plus later allowed in-app subpath navigations, tracked via
+  // onNavigationRequest/onPageStarted/onUrlChange). HTTP-error fallback
+  // compares against THIS, so an allowed subpath returning 4xx/5xx
+  // shows the Kurdish retry page instead of the remote error page.
+  String _currentUrl = _builtInUrl;
+  bool _configRefreshInFlight = false;
   bool _pageLoaded = false;
   int _progress = 0;
 
@@ -318,6 +378,9 @@ class _SitePageState extends State<SitePage> {
             // own app; every other link (other muse.ai pages, data:,
             // javascript:, file:, intent:, unknown hosts) is blocked.
             if (isAllowedSiteUrl(req.url) || req.url == 'about:blank') {
+              if (req.isMainFrame && isAllowedSiteUrl(req.url)) {
+                _currentUrl = req.url;
+              }
               return NavigationDecision.navigate;
             }
             if (isAllowedExternalUrl(req.url)) {
@@ -325,13 +388,21 @@ class _SitePageState extends State<SitePage> {
             }
             return NavigationDecision.prevent;
           },
+          onPageStarted: (url) {
+            if (isAllowedSiteUrl(url)) _currentUrl = url;
+          },
+          onUrlChange: (change) {
+            final url = change.url;
+            if (url != null && isAllowedSiteUrl(url)) _currentUrl = url;
+          },
           onProgress: (p) {
             if (!mounted) return;
             // Progress is not proof of load: never set _pageLoaded here, or
             // a stalled/error page would suppress the offline fallback.
             setState(() => _progress = p);
           },
-          onPageFinished: (_) {
+          onPageFinished: (url) {
+            if (isAllowedSiteUrl(url)) _currentUrl = url;
             if (!mounted || _mainFrameError) return;
             _pageLoaded = true;
             _pendingDeepLink = null; // invite delivered; later retries plain
@@ -345,7 +416,7 @@ class _SitePageState extends State<SitePage> {
             // Server answered with an error page: show the Kurdish retry
             // fallback, not the error page as if it were the site. The
             // invite reached the server, so clear it instead of looping.
-            if (!mounted || !isMainFrameHttpError(error, _siteUrl)) return;
+            if (!mounted || !isMainFrameHttpError(error, _currentUrl)) return;
             _pendingDeepLink = null;
             _goOffline();
           },
@@ -394,11 +465,17 @@ class _SitePageState extends State<SitePage> {
   Future<String> _fetchConfigUrl() async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(Uri.parse(_configUrl));
+      final req = await client
+          .getUrl(Uri.parse(_configUrl))
+          .timeout(const Duration(seconds: 10));
       req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
       final res = await req.close().timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return '';
-      final body = await res.transform(utf8.decoder).join();
+      // Body read is time-capped AND size-capped: a stalled or endless
+      // body can no longer hang this fetch (and its socket) forever.
+      final body = await readCappedBody(res)
+          .timeout(const Duration(seconds: 10));
+      if (body == null) return '';
       final data = jsonDecode(body);
       if (data is Map && data['url'] is String) {
         final url = (data['url'] as String).trim();
@@ -418,12 +495,19 @@ class _SitePageState extends State<SitePage> {
 
   Future<void> _refreshConfigInBackground() async {
     // Never block first paint on GitHub: load baked/cached URL instantly,
-    // refresh config silently for the next launch.
-    final url = await _fetchConfigUrl();
-    if (url.isNotEmpty) {
-      try {
-        await (await _cacheFile).writeAsString(url);
-      } catch (_) {}
+    // refresh config silently for the next launch. Single-flight: rapid
+    // retries must not stack up parallel config fetches.
+    if (_configRefreshInFlight) return;
+    _configRefreshInFlight = true;
+    try {
+      final url = await _fetchConfigUrl();
+      if (url.isNotEmpty) {
+        try {
+          await (await _cacheFile).writeAsString(url);
+        } catch (_) {}
+      }
+    } finally {
+      _configRefreshInFlight = false;
     }
   }
 
@@ -444,6 +528,7 @@ class _SitePageState extends State<SitePage> {
     } catch (_) {}
     // Deep link applied last: the cached URL can never erase the QR code.
     _siteUrl = resolveSiteUrl(baseUrl: baseUrl, deepLink: _pendingDeepLink);
+    _currentUrl = _siteUrl;
     unawaited(_refreshConfigInBackground());
     if (!mounted || generation != _loadGeneration) {
       // Generation guard: a superseded load must not clear a newer

@@ -21,11 +21,21 @@ class MainActivity : FlutterActivity() {
                     // natively so web content can never fire an arbitrary
                     // intent (file:, intent:, tel:, other apps) via the app.
                     val uri = call.argument<String>("url")?.let { Uri.parse(it) }
+                    // GitHub path boundary (same as Dart): exactly
+                    // .../releases or .../releases/<...> — never
+                    // .../releasesXYZ — and no encoded dot/slash/
+                    // backslash traversal tricks in the raw path.
+                    val rawPath = (uri?.encodedPath ?: "").lowercase()
+                    val encodedTrick = listOf("%2e", "%252e", "%2f", "%5c", "\\")
+                        .any { rawPath.contains(it) } ||
+                        rawPath.split("/").any { it == "." || it == ".." }
+                    val releases = "/hedimuhamadhaji-png/Diwexan/releases"
+                    val path = uri?.path ?: ""
                     val allowed = uri != null && uri.scheme == "https" &&
                         uri.userInfo.isNullOrEmpty() &&
                         (uri.host in setOf("wa.me", "api.whatsapp.com", "t.me", "telegram.me") ||
-                            (uri.host == "github.com" &&
-                                (uri.path ?: "").startsWith("/hedimuhamadhaji-png/Diwexan/releases")))
+                            (uri.host == "github.com" && !encodedTrick &&
+                                (path == releases || path.startsWith("$releases/"))))
                     if (!allowed) { result.success(false) } else try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
                         result.success(true)
