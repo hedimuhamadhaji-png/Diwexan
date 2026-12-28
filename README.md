@@ -60,6 +60,11 @@ builds `--release` signed with the permanent key, and publishes the
 APK with its `.sha256` (first verified signed release: test-18,
 certificate CN=Hedi Haji). Releases up to test-15 were debug-signed
 test builds without checksums; do not distribute those.
+Round-6 workflow update (28 December 2026: concurrency guard,
+`gh release create --target` pinning the tag to the built commit, and a
+CI check that the docs paste copy matches the live workflow) is in
+`docs/android-workflow.yml` awaiting HeDi's paste over
+`.github/workflows/android.yml` — see PUBLISH-NOTES.md.
 
 Build locally: `sh tool/restore.sh` once after cloning (restores the
 Gradle wrapper jar, icons and fonts stored as base64 under

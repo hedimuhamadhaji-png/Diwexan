@@ -25,6 +25,19 @@ void main() {
     expect(find.text('دووبارە هەوڵ بدە'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('fallback does not overflow on a small screen at 2x text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(const DiwexanApp(loadSite: false));
+    await tester.pump();
+    expect(find.text('دیوەخان'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 void resolveSiteUrlTests() {
@@ -48,6 +61,62 @@ void resolveSiteUrlTests() {
   test('no deep link returns cached/base URL unchanged', () {
     expect(resolveSiteUrl(baseUrl: base), base);
     expect(resolveSiteUrl(baseUrl: base, deepLink: ''), base);
+  });
+  // Regression (Devin round 6): Uri.replace(queryParameters: null,
+  // fragment: null) KEEPS the original query/fragment, so arbitrary
+  // ?foo=bar#section used to survive sanitising whenever no invite
+  // parameter/fragment replaced it. Sanitised URLs are now rebuilt
+  // from scheme/host/path only.
+  test('arbitrary query/fragment removed, with and without invite', () {
+    // No invite at all: query and fragment both go, exactly.
+    expect(resolveSiteUrl(baseUrl: '$base?foo=bar#section'), base);
+    expect(resolveSiteUrl(baseUrl: '$base?foo=bar'), base);
+    expect(resolveSiteUrl(baseUrl: '$base#section'), base);
+    expect(
+      resolveSiteUrl(baseUrl: base, deepLink: '$base?foo=bar#section'),
+      base,
+    );
+    // Invite query kept, arbitrary query + fragment removed.
+    expect(
+      resolveSiteUrl(baseUrl: '$base?foo=bar&code=AB12#section'),
+      '$base?code=AB12',
+    );
+    expect(
+      resolveSiteUrl(
+        baseUrl: base,
+        deepLink: '$base?foo=bar&join=CD34#section',
+      ),
+      '$base?join=CD34',
+    );
+    // Invite fragment kept, arbitrary query removed.
+    expect(
+      resolveSiteUrl(baseUrl: '$base?foo=bar#invite=AB12'),
+      '$base#invite=AB12',
+    );
+    // Both invite parts kept, everything else removed.
+    expect(
+      resolveSiteUrl(
+        baseUrl: base,
+        deepLink: '$base?code=AB12&foo=bar#invite=AB12',
+      ),
+      '$base?code=AB12#invite=AB12',
+    );
+    // diwexan:// deep link: junk fragment must not inherit the base
+    // invite fragment, and junk query must not ride along.
+    expect(
+      resolveSiteUrl(
+        baseUrl: '$base?code=OLD1#invite=OLD1',
+        deepLink: 'diwexan://join?code=NEW2&foo=bar#section',
+      ),
+      '$base?code=NEW2',
+    );
+    expect(
+      resolveSiteUrl(
+        baseUrl: '$base?foo=bar#section',
+        deepLink: 'diwexan://join/AB12',
+      ),
+      '$base?code=AB12',
+    );
   });
 }
 

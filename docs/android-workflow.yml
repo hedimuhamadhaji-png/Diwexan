@@ -10,11 +10,28 @@ on:
     branches: [main]
 permissions:
   contents: write
+# One Android build/release at a time per ref: a push and a manual
+# dispatch must never race to publish releases. Queue, never cancel a
+# build that may already be publishing.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The paste copy and the live workflow must stay byte-identical,
+      # or the workflow HeDi pastes next time silently differs from
+      # the one that has been running. Fail here until the docs copy
+      # is pasted over .github/workflows/android.yml (or vice versa).
+      - name: Workflow copies identical
+        run: |
+          if ! diff -u .github/workflows/android.yml docs/android-workflow.yml; then
+            echo "::error::docs/android-workflow.yml differs from .github/workflows/android.yml -- paste the whole docs file over .github/workflows/android.yml in GitHub (Muse has no workflows permission), then re-run."
+            exit 1
+          fi
+          echo "Workflow copies identical."
       - name: Decode binary assets
         run: |
           find ci-assets -name '*.b64' | while read f; do
@@ -122,4 +139,6 @@ jobs:
           sha256sum diwexan-test.apk > diwexan-test.apk.sha256
           sha256sum diwexan.aab > diwexan.aab.sha256
           cat diwexan-test.apk.sha256
-          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 diwexan.aab diwexan.aab.sha256 --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."
+          # --target pins the release tag to the exact commit that
+          # was built/verified, even if main moves during the build.
+          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 diwexan.aab diwexan.aab.sha256 --target "${{ github.sha }}" --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."

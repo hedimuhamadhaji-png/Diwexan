@@ -182,13 +182,24 @@ final _inviteFragment = RegExp(r'^invite=[A-Za-z0-9_-]{1,64}$');
 /// other parameters into the page the app loads.
 String _sanitizeSiteUrl(String url) {
   final uri = Uri.parse(url);
-  final q = sanitizedInviteParams(uri);
-  return uri
-      .replace(
-        queryParameters: q.isEmpty ? null : q,
-        fragment: _inviteFragment.hasMatch(uri.fragment) ? uri.fragment : null,
-      )
-      .toString();
+  return _rebuildSiteUrl(uri, sanitizedInviteParams(uri), uri.fragment);
+}
+
+/// Rebuild a site URL from scheme/host/path only, plus the given
+/// whitelisted invite parameters and (only if strictly formatted) an
+/// invite fragment. Built from scratch on purpose: Uri.replace with a
+/// null query/fragment KEEPS the original ones, so ?foo=bar#section
+/// used to survive sanitising (Devin round 6). A fresh Uri with no
+/// query/fragment arguments has neither -- non-whitelisted query and
+/// fragment are explicitly removed, never inherited.
+String _rebuildSiteUrl(Uri uri, Map<String, String> q, String fragment) {
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    path: uri.path,
+    queryParameters: q.isEmpty ? null : q,
+    fragment: _inviteFragment.hasMatch(fragment) ? fragment : null,
+  ).toString();
 }
 
 /// Resolve the URL to load. The QR/invite deep link is applied LAST, on top
@@ -236,12 +247,10 @@ String resolveSiteUrl({required String baseUrl, String? deepLink}) {
       q['code'] = segments.single;
     }
   }
-  return base
-      .replace(
-        queryParameters: q.isEmpty ? null : q,
-        fragment: _inviteFragment.hasMatch(uri.fragment) ? uri.fragment : null,
-      )
-      .toString();
+  // Rebuilt from scratch (see _rebuildSiteUrl): a junk deep-link
+  // fragment removes even a base invite fragment instead of inheriting
+  // it, and an empty invite map leaves no query at all.
+  return _rebuildSiteUrl(base, q, uri.fragment);
 }
 
 /// Same page for callback matching: scheme/host/path/query equal,
@@ -870,82 +879,110 @@ class _Fallback extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
-    child: Padding(
-      padding: const EdgeInsets.all(28),
-      child: Column(
-        children: [
-          const Spacer(),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: Image.asset('assets/icon/icon.png', width: 120, height: 120),
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            'دیوەخان',
-            style: TextStyle(
-              color: cream,
-              fontSize: 40,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'شوێنی چا، هاوڕێ و یارییەکانی دیوەخان',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: gold, fontSize: 16),
-          ),
-          const SizedBox(height: 28),
-          if (loading)
-            const CircularProgressIndicator(color: gold)
-          else ...[
-            const Text(
-              'پەیوەندی بە ئینتەرنێتەوە نییە',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: cream, fontSize: 18),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدە',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: cream, fontSize: 14),
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: onRetry,
-              style: FilledButton.styleFrom(
-                backgroundColor: gold,
-                foregroundColor: teal,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 40,
-                  vertical: 14,
+    // Scrollable + min-height so the fallback never overflows on small
+    // landscape screens or at large accessibility text sizes.
+    child: LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Image.asset(
+                    'assets/icon/icon.png',
+                    width: 120,
+                    height: 120,
+                    excludeFromSemantics: true,
+                  ),
                 ),
-                textStyle: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                const SizedBox(height: 20),
+                const Text(
+                  'دیوەخان',
+                  style: TextStyle(
+                    color: cream,
+                    fontSize: 40,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              child: const Text('دووبارە هەوڵ بدە'),
-            ),
-          ],
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-            decoration: BoxDecoration(
-              border: Border.all(color: gold),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: const Text(
-              'وەشانی تاقیکاری',
-              style: TextStyle(color: gold, fontSize: 13),
+                const SizedBox(height: 6),
+                const Text(
+                  'شوێنی چا، هاوڕێ و یارییەکانی دیوەخان',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: gold, fontSize: 16),
+                ),
+                const SizedBox(height: 28),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  child: loading
+                      ? Semantics(
+                          key: ValueKey('loading'),
+                          liveRegion: true,
+                          label: 'چاوەڕوان بە، بار دەکرێت',
+                          child: const CircularProgressIndicator(color: gold),
+                        )
+                      : Column(
+                          key: const ValueKey('offline'),
+                          children: [
+                            const Text(
+                              'پەیوەندی بە ئینتەرنێتەوە نییە',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: cream, fontSize: 18),
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدە',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: cream, fontSize: 14),
+                            ),
+                            const SizedBox(height: 24),
+                            FilledButton(
+                              onPressed: onRetry,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: gold,
+                                foregroundColor: teal,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 40,
+                                  vertical: 14,
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              child: const Text('دووبارە هەوڵ بدە'),
+                            ),
+                          ],
+                        ),
+                ),
+                const SizedBox(height: 36),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: gold),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'وەشانی تاقیکاری',
+                    style: TextStyle(color: gold, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cream, fontSize: 12),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 10),
-          const Text(
-            '© 2026 هێدی حاجی • Hedi Haji — هەموو مافەکان پارێزراون',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: cream, fontSize: 12),
-          ),
-        ],
+        ),
       ),
     ),
   );
