@@ -35,32 +35,60 @@ const _sitePath =
     '/s/diwexan-pl7rixrfcxdxy7/noAeWk6tzfaXHXHbqzt_17zzK28Qc0WLijB-T67RHew';
 
 /// True when the RAW path (before Uri normalisation, which silently
-/// resolves %2e%2e away) contains an encoded dot/slash/backslash or a
-/// literal dot segment. Android WebView / the server may decode these
-/// differently from Dart, so any of them is rejected outright: the one
-/// allowed page and its invite subpaths never need them.
+/// resolves %2e%2e away) contains an encoded dot/slash/backslash/
+/// question-mark/hash/NUL or a literal dot segment, at ANY encoding
+/// depth. Android WebView / the server may decode these differently
+/// from Dart, so any of them is rejected outright: the one allowed
+/// page and its invite subpaths never need them.
+///
+/// Decode-and-compare (Devin round 7): instead of a regex list that
+/// misses %3f/%23/%00 and triple-encoded forms like %25252e, the raw
+/// path is percent-decoded one pass at a time and re-checked after
+/// every pass, so %252e, %25252e and deeper all surface as %2e and
+/// are caught. A path still changing after 5 passes is absurdly
+/// multi-encoded and rejected too -- no legitimate allowed URL is
+/// encoded even once.
 bool hasEncodedPathTrick(String url) {
   final schemeEnd = url.indexOf('://');
   if (schemeEnd < 0) return true;
   final rest = url.substring(schemeEnd + 3);
   final slash = rest.indexOf('/');
   if (slash < 0) return false;
-  final rawPath = rest
+  var current = rest
       .substring(slash)
       .split('?')
       .first
       .split('#')
       .first
       .toLowerCase();
-  if (rawPath.contains('%2e') || // encoded dot, incl. %2e%2e traversal
-      rawPath.contains('%252e') || // double-encoded dot
-      rawPath.contains('%2f') || // encoded slash inside a segment
-      rawPath.contains('%5c') || // encoded backslash
-      rawPath.contains(r'\')) {
-    return true;
+  const tricks = [
+    '%2e', // encoded dot, incl. %2e%2e traversal
+    '%2f', // encoded slash inside a segment
+    '%5c', // encoded backslash
+    '%3f', // encoded '?' -- could smuggle a query past the path check
+    '%23', // encoded '#' -- could smuggle a fragment
+    '%00', // encoded NUL -- truncates paths in some native layers
+  ];
+  for (var pass = 0; pass < 5; pass++) {
+    if (tricks.any(current.contains) ||
+        current.contains(r'\') ||
+        current.contains('\x00') ||
+        current.split('/').any((seg) => seg == '.' || seg == '..')) {
+      return true;
+    }
+    final decoded = _percentDecodeOnce(current);
+    if (decoded == current) return false;
+    current = decoded.toLowerCase();
   }
-  return rawPath.split('/').any((seg) => seg == '.' || seg == '..');
+  return true; // still decoding after 5 passes: reject
 }
+
+/// One percent-decoding pass; invalid escapes (%zz, trailing %) are
+/// left untouched, so an unchanged result means "fully decoded".
+String _percentDecodeOnce(String s) => s.replaceAllMapped(
+  RegExp(r'%([0-9a-f]{2})'),
+  (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
+);
 
 /// True for about:blank and every other about: URL. The WebView's
 /// initial blank page is not the site: it must never count as loaded,
@@ -254,15 +282,38 @@ String resolveSiteUrl({required String baseUrl, String? deepLink}) {
 }
 
 /// Same page for callback matching: scheme/host/path/query equal,
-/// fragment ignored (in-page anchors are not a new load).
+/// fragment ignored (in-page anchors are not a new load). The query
+/// is compared NORMALISED (Devin round 7): parameters sorted, empty
+/// segments from a trailing/double '&' dropped, percent-encoding
+/// decoded -- so ?code=A& and ?b=2&code=A vs ?code=A&b=2 are the
+/// same page and no longer cause a needless load-generation bump.
+/// Duplicate parameters are kept as a multiset, so ?code=A&code=B
+/// still differs from ?code=A.
 bool isSamePageUrl(String a, String b) {
   final ua = Uri.tryParse(a);
   final ub = Uri.tryParse(b);
   if (ua == null || ub == null) return false;
+  int normPort(Uri u) =>
+      (u.scheme == 'https' && u.port == 443) ||
+          (u.scheme == 'http' && u.port == 80)
+      ? 0
+      : u.port;
   return ua.scheme == ub.scheme &&
       ua.host == ub.host &&
+      normPort(ua) == normPort(ub) &&
       ua.path == ub.path &&
-      ua.query == ub.query;
+      _normalizedQuery(ua) == _normalizedQuery(ub);
+}
+
+String _normalizedQuery(Uri uri) {
+  final pairs = <String>[];
+  uri.queryParametersAll.forEach((key, values) {
+    for (final value in values) {
+      pairs.add('$key=$value');
+    }
+  });
+  pairs.sort();
+  return pairs.join('&');
 }
 
 /// Load-generation token guarding every WebView callback. Each load the
@@ -577,10 +628,28 @@ class _SitePageState extends State<SitePage> {
   }
 
   WebViewController _createController() {
+    // EXPLICIT SIGN-OFF (Devin round 7; HeDi approved fixing all
+    // faults 29 December 2026): unrestricted JavaScript is REQUIRED
+    // -- the Diwexan website is a JavaScript game and does not run
+    // without it. The residual risk is accepted knowingly: an XSS /
+    // content injection on the one allowed muse.ai page would run
+    // JS inside the WebView. What bounds it: NO JavascriptChannel /
+    // JS bridge is registered anywhere in this app (the only
+    // MethodChannel, diwexan/links, is native<->Dart and page JS
+    // cannot invoke it), so page JS cannot reach native code, files
+    // or intents; file/content access and geolocation are off below;
+    // and main-frame navigation is pinned to the exact page by the
+    // allowlist. Do not add a JS bridge without re-doing this review.
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(teal)
-      ..enableZoom(false)
+      // Pinch-zoom ON for accessibility (Devin round 7): players with
+      // low vision must be able to zoom the board/text. Layout note:
+      // zooming pans the page instead of reflowing it, so a zoomed
+      // board can sit partly off-screen until pinched back -- check
+      // on a real phone that double-tap/pinch back restores the full
+      // board cleanly (the site viewport may also cap zoom itself).
+      ..enableZoom(true)
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (req) {
@@ -693,6 +762,13 @@ class _SitePageState extends State<SitePage> {
     // exact-page main-frame allowlist are the available tightening.
     final platform = controller.platform;
     if (platform is AndroidWebViewController) {
+      // Kept deliberately (reviewed Devin round 7): game sounds --
+      // dice, tiles, turn alerts -- must play when the OPPONENT
+      // moves, with no tap on this phone, so requiring a user
+      // gesture would silence exactly the sounds that matter.
+      // Accepted risk: the one allowed page could autoplay audio;
+      // it is our own game page and its sounds are the feature.
+      // If game sounds are ever removed, flip this back to true.
       unawaited(platform.setMediaPlaybackRequiresUserGesture(false));
       unawaited(platform.setUseWideViewPort(true));
       unawaited(platform.setAllowFileAccess(false));

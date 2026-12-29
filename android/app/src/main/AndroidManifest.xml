@@ -1,11 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- No android:largeHeap (removed Devin round 7): it only grows
+         the Java heap and masks WebView memory growth; the WebView
+         renderer runs in its own process on modern Android and the
+         Flutter/Dart heap is native, so neither is helped by it.
+         If low-end phones ever show renderer OOM crashes, revisit
+         with evidence rather than re-adding it blindly. -->
     <application
         android:label="Diwexan Test"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:hardwareAccelerated="true"
-        android:largeHeap="true"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <activity

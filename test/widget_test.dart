@@ -328,6 +328,31 @@ void errorHandlingTests() {
     expect(isAllowedSiteUrl('$base/./room'), isFalse);
     expect(hasEncodedPathTrick('$base/room/AB12'), isFalse);
     expect(hasEncodedPathTrick('$base?code=AB12'), isFalse);
+    // Devin round 7: %3f (?), %23 (#), %00 (NUL) and multi-encoded
+    // forms are caught by decode-and-compare passes, at any depth.
+    expect(isAllowedSiteUrl('$base/room%3fcode=EVIL'), isFalse);
+    expect(isAllowedSiteUrl('$base/room%23invite=EVIL'), isFalse);
+    expect(isAllowedSiteUrl('$base/room%00/evil'), isFalse);
+    expect(hasEncodedPathTrick('$base/%25252e%25252e/evil'), isTrue);
+    expect(hasEncodedPathTrick('$base/%2525252e%2525252e/evil'), isTrue);
+    expect(hasEncodedPathTrick('$base/room%252f..%252fevil'), isTrue);
+    expect(hasEncodedPathTrick('$base/room%253fcode=EVIL'), isTrue);
+    expect(hasEncodedPathTrick('$base/room%252300'), isTrue);
+    expect(hasEncodedPathTrick('$base/room%2500'), isTrue);
+    expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases/%25252e%25252e/issues',
+      ),
+      isFalse,
+    );
+    // Harmless encodings and dotted file names are NOT tricks.
+    expect(hasEncodedPathTrick('$base/room/%41B12'), isFalse);
+    expect(
+      isAllowedExternalUrl(
+        'https://github.com/hedimuhamadhaji-png/Diwexan/releases/download/test-29/diwexan-test.apk',
+      ),
+      isTrue,
+    );
     // A deep link trying it falls back to the safe base page.
     expect(resolveSiteUrl(baseUrl: base, deepLink: '$base/%2e%2e/login'), base);
   });
@@ -429,6 +454,20 @@ void staleCallbackTests() {
     expect(loads.isStaleError('about:blank'), isTrue);
     expect(loads.acceptStarted(base), isTrue);
     expect(loads.acceptFinished(base), isTrue);
+  });
+  test('isSamePageUrl normalises query order and trailing &', () {
+    // Devin round 7: raw query comparison made these different pages.
+    expect(isSamePageUrl('$base?code=A', '$base?code=A&'), isTrue);
+    expect(isSamePageUrl('$base?code=A&&', '$base?code=A'), isTrue);
+    expect(isSamePageUrl('$base?code=A&join=B', '$base?join=B&code=A'), isTrue);
+    expect(isSamePageUrl('$base?code=A#invite=A', '$base?code=A'), isTrue);
+    expect(isSamePageUrl(base, '$base?'), isTrue);
+    // Genuinely different queries are still different pages, and
+    // duplicate parameters count (multiset, not set).
+    expect(isSamePageUrl('$base?code=A', '$base?code=B'), isFalse);
+    expect(isSamePageUrl('$base?code=A&code=B', '$base?code=A'), isFalse);
+    expect(isSamePageUrl('$base?code=A&code=B', '$base?code=B&code=A'), isTrue);
+    expect(isSamePageUrl('$base/room', base), isFalse);
   });
   test('page navigation adopts a new generation; error blocks finish', () {
     final loads = LoadTracker();

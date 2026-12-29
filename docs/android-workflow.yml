@@ -83,14 +83,31 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/diwexan-release.jks"
           echo "KEYSTORE_PATH=$RUNNER_TEMP/diwexan-release.jks" >> "$GITHUB_ENV"
           echo "Release signing: permanent keystore from secrets."
+      # versionCode floor (Devin round 7): github.run_number resets
+      # to 1 if this workflow is ever recreated, and Play rejects any
+      # versionCode that does not increase. BUILD_NUMBER is
+      # max(run_number, VERSION_CODE_FLOOR + run_number): the floor
+      # term keeps every build above 1000 (last Play upload was
+      # versionCode 26, latest release test-29) even after a reset,
+      # while +run_number keeps it strictly increasing build to
+      # build -- plain max(run_number, floor) would freeze at the
+      # floor while run_number < floor and Play would reject the
+      # duplicate. If the workflow is recreated after versionCodes
+      # pass ~2000, raise VERSION_CODE_FLOOR above the last shipped
+      # versionCode before uploading to Play.
       - name: Build release APK and AAB
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          flutter build apk --release --build-number=${{ github.run_number }}
-          flutter build appbundle --release --build-number=${{ github.run_number }}
+          VERSION_CODE_FLOOR=1000
+          RUN_NUMBER=${{ github.run_number }}
+          BUILD_NUMBER=$((VERSION_CODE_FLOOR + RUN_NUMBER))
+          if [ "$BUILD_NUMBER" -lt "$RUN_NUMBER" ]; then BUILD_NUMBER=$RUN_NUMBER; fi
+          echo "versionCode (build number): $BUILD_NUMBER (run_number $RUN_NUMBER, floor $VERSION_CODE_FLOOR)"
+          flutter build apk --release --build-number=$BUILD_NUMBER
+          flutter build appbundle --release --build-number=$BUILD_NUMBER
       # FAIL CLOSED on the wrong signing key: verify the APK signature,
       # check its certificate SHA-256 fingerprint is the permanent
       # Diwexan cert (CN=Hedi Haji), and verify the AAB signature and

@@ -60,11 +60,14 @@ builds `--release` signed with the permanent key, and publishes the
 APK with its `.sha256` (first verified signed release: test-18,
 certificate CN=Hedi Haji). Releases up to test-15 were debug-signed
 test builds without checksums; do not distribute those.
-Round-6 workflow update (28 December 2026: concurrency guard,
-`gh release create --target` pinning the tag to the built commit, and a
-CI check that the docs paste copy matches the live workflow) is in
-`docs/android-workflow.yml` awaiting HeDi's paste over
-`.github/workflows/android.yml` — see PUBLISH-NOTES.md.
+Round-6 + round-7 workflow updates (concurrency guard,
+`gh release create --target` pinning the tag to the built commit, a
+CI check that the docs paste copy matches the live workflow, and a
+versionCode floor so a recreated workflow cannot reset versionCode
+below Play's last upload) are in `docs/android-workflow.yml`
+awaiting HeDi's paste over `.github/workflows/android.yml` —
+verified 29 December 2026 that the live GitHub workflow is still
+the older version. See PUBLISH-NOTES.md.
 
 Build locally: `sh tool/restore.sh` once after cloning (restores the
 Gradle wrapper jar, icons and fonts stored as base64 under
@@ -95,6 +98,15 @@ then `flutter build apk --release`.
   `onNavigationRequest` allowlists main-frame navigation only, so
   subresources of the one allowed page itself are not separately
   allowlisted.
+- **JavaScript sign-off (explicit, Devin round 7):** the WebView runs
+  unrestricted JavaScript because the game website needs it. There
+  is **no JavaScript bridge** (`JavascriptChannel`) in the app, so
+  page JS cannot reach native code, files or intents; the accepted
+  residual risk is an XSS on the one allowed page running inside
+  the WebView. Media playback does not require a user gesture so
+  opponent-move game sounds can play; both decisions are documented
+  at the call sites in `lib/main.dart`. Pinch-zoom is enabled for
+  accessibility.
 - `material_ui` is Flutter's official Material library
   (github.com/flutter/packages), successor to the deprecated
   `package:flutter/material.dart`; it is pinned exactly in pubspec.
