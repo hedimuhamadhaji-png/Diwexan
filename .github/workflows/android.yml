@@ -98,3 +98,64 @@ jobs:
       - name: Build release APK and AAB
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          VERSION_CODE_FLOOR=1000
+          RUN_NUMBER=${{ github.run_number }}
+          BUILD_NUMBER=$((VERSION_CODE_FLOOR + RUN_NUMBER))
+          if [ "$BUILD_NUMBER" -lt "$RUN_NUMBER" ]; then BUILD_NUMBER=$RUN_NUMBER; fi
+          echo "versionCode (build number): $BUILD_NUMBER (run_number $RUN_NUMBER, floor $VERSION_CODE_FLOOR)"
+          flutter build apk --release --build-number=$BUILD_NUMBER
+          flutter build appbundle --release --build-number=$BUILD_NUMBER
+      # FAIL CLOSED on the wrong signing key: verify the APK signature,
+      # check its certificate SHA-256 fingerprint is the permanent
+      # Diwexan cert (CN=Hedi Haji), and verify the AAB signature and
+      # fingerprint the same way. Any mismatch stops the job before
+      # anything is uploaded or published as a release.
+      - name: Verify APK/AAB signing certificate fingerprint
+        env:
+          EXPECTED_CERT_SHA256: e376133e35232addf0097a1085558211f157131a0914fdc1e9745c01a82841c0
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAB=build/app/outputs/bundle/release/app-release.aab
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-certs.txt"
+          APK_SHA256=$(grep -i 'certificate SHA-256 digest:' "$RUNNER_TEMP/apk-certs.txt" | head -1 | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "APK signer cert SHA-256: $APK_SHA256"
+          if [ -z "$APK_SHA256" ] || [ "$APK_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK signing certificate fingerprint mismatch (got '$APK_SHA256', expected the permanent Diwexan cert). Refusing to publish."
+            exit 1
+          fi
+          jarsigner -verify -certs "$AAB" | tee "$RUNNER_TEMP/aab-verify.txt"
+          grep -q 'jar verified' "$RUNNER_TEMP/aab-verify.txt"
+          AAB_SHA256=$(keytool -printcert -jarfile "$AAB" | sed -n 's/.*SHA256: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')
+          echo "AAB signer cert SHA-256: $AAB_SHA256"
+          if [ -z "$AAB_SHA256" ] || [ "$AAB_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::AAB signing certificate fingerprint mismatch (got '$AAB_SHA256', expected the permanent Diwexan cert). Refusing to publish."
+            exit 1
+          fi
+          echo "APK and AAB verified against the permanent Diwexan signing certificate."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diwexan-android
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
+      - name: Publish test APK as release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk diwexan-test.apk
+          cp build/app/outputs/bundle/release/app-release.aab diwexan.aab
+          # Verify the APK signature (and print the certificate) before
+          # anything is published; a bad signature stops the release.
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs diwexan-test.apk
+          sha256sum diwexan-test.apk > diwexan-test.apk.sha256
+          sha256sum diwexan.aab > diwexan.aab.sha256
+          cat diwexan-test.apk.sha256
+          # --target pins the release tag to the exact commit that
+          # was built/verified, even if main moves during the build.
+          gh release create "test-${{ github.run_number }}" diwexan-test.apk diwexan-test.apk.sha256 diwexan.aab diwexan.aab.sha256 --target "${{ github.sha }}" --title "Diwexan test APK ${{ github.run_number }}" --notes "Diwexan Test for Hedi Haji. Download diwexan-test.apk and install on Android. Verify it is genuine: sha256sum -c diwexan-test.apk.sha256 (the checksum file is published with every release). Only ever download Diwexan from this official GitHub release page."
